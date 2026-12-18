@@ -1,0 +1,65 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_EXTRA_CA_CERTS: /etc/ssl/certs/ca-certificates.crt
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  check:
+    name: build and test
+    runs-on: boxd-public
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ensure Bun 1.4.4+
+        env:
+          BUN_VERSION: "1.4.4"
+        run: |
+          set -euo pipefail
+          at_least_pin() {
+            test "$(printf '%s\n%s\n' "$BUN_VERSION" "$1" | sort -V | head -n 1)" = "$BUN_VERSION"
+          }
+          if ! command -v bun >/dev/null 2>&1 || ! at_least_pin "$(bun --version)"; then
+            curl -fsSL https://bun.sh/install | bash -s -- "bun-v$BUN_VERSION"
+            export PATH="${BUN_INSTALL:-$HOME/.bun}/bin:$PATH"
+            echo "${BUN_INSTALL:-$HOME/.bun}/bin" >>"$GITHUB_PATH"
+          fi
+          bun --version
+      - name: Build and verify site
+        run: bun run check
+
+  actionlint:
+    name: actionlint
+    runs-on: boxd-public
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint GitHub workflows
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          tarball="${RUNNER_TEMP}/actionlint.tgz"
+          curl -fsSL --retry 8 --retry-delay 10 --retry-all-errors -o "$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${tarball}" | sha256sum --check --quiet
+          tar -xzf "$tarball" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
