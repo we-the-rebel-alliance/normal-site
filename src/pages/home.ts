@@ -117,7 +117,7 @@ export function buildHomePage(): string {
   <ul class="spec-list">
     <li>
       <span class="spec-key">Agents and plugins</span>
-      <span class="spec-val">Run multi-session agents on isolated compute with 38 curated plugins across mail, calendar, code, docs, CRM, and data tools.</span>
+      <span class="spec-val">Run multi-session agents on isolated compute with a selection of plugins across mail, calendar, code, docs, CRM, and data tools.</span>
     </li>
     <li>
       <span class="spec-key">Decisions</span>
@@ -133,7 +133,7 @@ export function buildHomePage(): string {
     </li>
     <li>
       <span class="spec-key">Voice and meetings</span>
-      <span class="spec-val">Fast dictation, speech synthesis, and meeting capture routed through zero-retention EU speech processing.</span>
+      <span class="spec-val">Dictate text, listen to spoken replies and capture meetings with a configured speech provider.</span>
     </li>
     <li>
       <span class="spec-key">Encrypted messaging</span>
