@@ -97,9 +97,25 @@ export function validate(data: Row) {
       "Invalid example prerequisite",
     );
     need(featureIds.has(e.feature), "Missing example feature");
+    if (e.status !== undefined)
+      need(
+        e.status ===
+          features.find((feature: Row) => feature.id === e.feature).status,
+        "Stale example status",
+      );
   }
   for (const recipe of recipes) {
     strings(recipe, ["title"]);
+    for (const [refs, ids] of [
+      [recipe.features, featureIds],
+      [recipe.operations, operationIds],
+    ] as const) {
+      if (refs !== undefined)
+        need(
+          Array.isArray(refs) && refs.every((id) => ids.has(id)),
+          "Unresolved recipe reference",
+        );
+    }
     need(
       Array.isArray(recipe.steps) &&
         recipe.steps.length &&

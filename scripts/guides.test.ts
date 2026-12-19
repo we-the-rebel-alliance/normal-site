@@ -95,6 +95,9 @@ test("checks reference integrity, lifecycle and evidence URLs", () => {
     (d) => (d.features[0].operations = []),
     (d) => (d.features[0].setup = ""),
     (d) => (d.recipes[0].steps = []),
+    (d) => (d.recipes[0].operations = ["retired"]),
+    (d) => (d.recipes[0].features = ["missing"]),
+    (d) => (d.examples[0].status = "Released"),
   ] as ((a: any) => void)[]) {
     const d = structuredClone(sample);
     change(d);
