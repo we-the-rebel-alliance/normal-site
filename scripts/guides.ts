@@ -1,4 +1,5 @@
 /** Offline static guide compiler. A release supplies data, never templates or executable code. */
+import { firstPaint } from "../guides/guide.js";
 import { createHash } from "node:crypto";
 import {
   readFileSync,
@@ -256,7 +257,24 @@ export function buildGuides(profile: Row, input: string, dest: string) {
       data: { ...projected, name: publishedName },
     };
   });
-  const items = records.map(({ data, ...product }) => product);
+  const integrity = (bytes: Buffer) =>
+    "sha256-" + createHash("sha256").update(bytes).digest("base64");
+  const items = records.map(({ data, ...product }) => {
+    const bytes = Buffer.from(JSON.stringify(data) + "\n");
+    const item = {
+      ...product,
+      bytes: bytes.length,
+      integrity: integrity(bytes),
+    };
+    // Keep ordinary JSON for downloads and older browsers. Static hosts need
+    // no compression configuration for the smaller, verified transfer copy.
+    const packed = Buffer.from(
+      Buffer.from(Bun.gzipSync(bytes)).toString("base64"),
+    );
+    if (packed.length >= bytes.length * 0.8) return item;
+    write("assets/guides/" + product.id + "-" + product.tag + ".txt", packed);
+    return { ...item, packed: integrity(packed), packedBytes: packed.length };
+  });
   if (scope === "customer")
     need(
       !/github\.com|\/blob\/|[0-9a-f]{40}/i.test(
@@ -264,7 +282,7 @@ export function buildGuides(profile: Row, input: string, dest: string) {
       ),
       "Unreviewed profile metadata",
     );
-  emit("assets/guides/catalogue.json", {
+  const catalogue = {
     schema: 1,
     name,
     theme,
@@ -272,27 +290,31 @@ export function buildGuides(profile: Row, input: string, dest: string) {
     intro,
     scope,
     items,
-  });
-  for (const file of ["guide.css", "guide.js"])
-    write("assets/" + file, readFileSync(join(root, "guides", file)));
-  // Every page gets same-origin icons, even when opened directly without JS.
-  const icon = theme === "orb" ? "src/assets/favicon" : "guides/icons/" + theme;
-  const iconURL = (ext: "svg" | "png") => {
-    const bytes = readFileSync(join(root, icon + "." + ext));
-    const file = "assets/guide-" + sha(bytes).slice(0, 12) + "." + ext;
+  };
+  emit("assets/guides/catalogue.json", catalogue);
+  // Static pages reference one matching set of fingerprinted assets.
+  const asset = (path: string) => {
+    const bytes = readFileSync(join(root, path));
+    const file =
+      "assets/guide-" +
+      sha(bytes).slice(0, 12) +
+      path.slice(path.lastIndexOf("."));
     write(file, bytes);
     return "/" + file;
   };
-  const svg = iconURL("svg");
-  const png = iconURL("png");
+  const css = asset("guides/guide.css");
+  const script = asset("guides/guide.js");
+  const icon = theme === "orb" ? "src/assets/favicon" : "guides/icons/" + theme;
+  const svg = asset(icon + ".svg");
+  const png = asset(icon + ".png");
   const icons =
     `<link rel="icon" type="image/png" sizes="180x180" href="${png}">` +
     `<link rel="icon" type="image/svg+xml" sizes="any" href="${svg}">` +
     `<link rel="apple-touch-icon" sizes="180x180" href="${png}">`;
   for (const file of [
-    "InterVariable.woff2",
+    "InterVariable-Latin.woff2",
     "Inter-OFL.txt",
-    "OpenMono-Regular.woff2",
+    "OpenMono-Regular-Latin.woff2",
     "OpenMono-OFL.txt",
   ])
     write(
@@ -320,40 +342,26 @@ export function buildGuides(profile: Row, input: string, dest: string) {
               "</p>",
           )
           .join("")
-      : records
-          .map(
-            (r) =>
-              '<p><a href="/products/' +
-              r.id +
-              "/" +
-              r.tag +
-              '/index.html">' +
-              escape(r.name) +
-              " " +
-              r.tag +
-              "</a> " +
-              escape(r.notice) +
-              "</p>",
-          )
-          .join("");
+      : "";
     return (
       '<!doctype html><html lang="en" data-theme="' +
       theme +
       '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>' +
       escape(title) +
-      "</title>" + icons +
-      '<link rel="stylesheet" href="/assets/guide.css"><script defer src="/assets/guide.js"></script></head><body data-id="' +
+      "</title>" +
+      icons +
+      `<link rel="stylesheet" href="${css}">` +
+      '<link rel="preload" href="/assets/fonts/InterVariable-Latin.woff2" as="font" type="font/woff2" crossorigin>' +
+      '<link rel="preload" href="/assets/fonts/OpenMono-Regular-Latin.woff2" as="font" type="font/woff2" crossorigin>' +
+      `<script type="module" src="${script}"></script></head><body data-id="` +
       (selected?.id || "") +
       '" data-tag="' +
       (selected?.tag || "") +
-      '"><main id="guide"><h1>' +
-      escape(title) +
-      "</h1><p>" +
-      escape(selected?.summary || intro) +
-      "</p><noscript>" +
-      (selected?.notice ? "<p>" + escape(selected.notice) + "</p>" : "") +
-      fallback +
-      "</noscript></main></body></html>\n"
+      '"><template id="catalogue">' +
+      escape(JSON.stringify(catalogue)) +
+      '</template><main id="guide" tabindex="-1">' +
+      firstPaint(catalogue, selected, fallback) +
+      '</main><div id="guide-status" role="status" aria-live="polite"></div></body></html>\n'
     );
   };
   write("index.html", page());

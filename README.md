@@ -46,3 +46,11 @@ Use [the executable example](scripts/guides.test.ts) for the schema. Profiles pr
 - Generate into a fresh directory, verify the output receipt and use a separate clean build for each audience. CI exercises positive and negative fixtures without loading private data. Do not copy review bytes into public workflows, release archives or search indexes.
 
 The release inventory is a record of what the producer declared. A deployment needs separate proof of configuration and working tasks.
+
+### Guide performance and navigation
+
+The first HTML response contains the real header, links, release notices and either product cards or a product introduction. Links also work as direct static routes. In a running guide, normal clicks update the URL and view together. Modified clicks, source links and downloads keep their browser behaviour. A failed transfer can be retried while the previous view stays visible.
+
+The catalogue is embedded in the page. A tab retains up to six verified editions in memory. Small collections can load after first paint when the browser permits, up to three products and a combined 224 KiB. Larger sets load when a reader points to, focuses or chooses a product. A compact base64 gzip transfer copy is produced only when it saves at least 20 percent. The original audience JSON remains available for download and older clients. Both copies contain the same information and must have identical access controls.
+
+The test suite checks the sample page and its initial assets against a 200 KiB budget, pre-rendered links, pack equivalence, cache bounds and retries. The two Latin font subsets can be regenerated with `python3 scripts/subset-guide-fonts.py` using the pinned tool versions in that file. Keep both original OFL notices with any copy.

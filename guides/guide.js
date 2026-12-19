@@ -1,5 +1,6 @@
 "use strict";
-const main = document.querySelector("#guide");
+const main =
+  typeof document === "undefined" ? null : document.querySelector("#guide");
 const esc = (v) =>
   String(v ?? "")
     .replaceAll("&", "&amp;")
@@ -7,11 +8,6 @@ const esc = (v) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 const enc = encodeURIComponent;
-const get = async (file) => {
-  const response = await fetch("/" + file);
-  if (!response.ok) throw Error("Missing file");
-  return response.json();
-};
 const views = {
   examples: "Overview",
   features: "Features",
@@ -210,23 +206,15 @@ function hub(c, review) {
     "</h1>" +
     description(c.intro) +
     "</div>" +
-    sculpture(c.theme) +
+    '<div class="illustration" aria-hidden="true"></div>' +
     "</section>" +
     '<section class="grid">' +
     cards +
     "</section>"
   );
 }
-function explorer(c, p, data, review) {
-  const params = new URLSearchParams(location.search);
-  const keys = review
-    ? Object.keys(views).filter((k) => data[k]?.length)
-    : ["examples"];
-  const view = keys.includes(params.get("view"))
-    ? params.get("view")
-    : "examples";
-  const file = "/assets/guides/" + p.id + "-" + p.tag + ".json";
-  const content =
+function productHeader(p) {
+  return (
     '<section class="product"><div class="spread">' +
     link("← All guides", "/products/index.html") +
     small(p.kind + " / " + p.tag) +
@@ -235,7 +223,20 @@ function explorer(c, p, data, review) {
     "</h1>" +
     description(p.summary) +
     note(p.notice) +
-    "</section>" +
+    "</section>"
+  );
+}
+function explorer(c, p, data, review, search) {
+  const params = new URLSearchParams(search);
+  const keys = review
+    ? Object.keys(views).filter((k) => data[k]?.length)
+    : ["examples"];
+  const view = keys.includes(params.get("view"))
+    ? params.get("view")
+    : "examples";
+  const file = "/assets/guides/" + p.id + "-" + p.tag + ".json";
+  const content =
+    productHeader(p) +
     '<nav aria-label="Guide sections">' +
     keys
       .map((k) =>
@@ -291,7 +292,7 @@ function explorer(c, p, data, review) {
             ["filter", filter.value],
           ])
             value ? u.searchParams.set(key, value) : u.searchParams.delete(key);
-          history.replaceState(null, "", u);
+          history.replaceState(history.state, "", u);
         }
         main.querySelector("output").textContent =
           matches.length + " of " + corpus.length;
@@ -318,12 +319,7 @@ function explorer(c, p, data, review) {
     },
   ];
 }
-async function init() {
-  const c = await get("assets/guides/catalogue.json"),
-    review = c.scope === "review";
-  const p = c.items.find((r) => r.id === document.body.dataset.id);
-  if (document.body.dataset.id && p?.tag !== document.body.dataset.tag)
-    throw Error("The requested edition is missing");
+function frame(c, p, content) {
   const header =
     '<header><a class="brand" href="/products/index.html">' +
     mark(c.theme) +
@@ -333,27 +329,229 @@ async function init() {
       .map((r) => link(r.name, url(r), p?.id === r.id ? "selected" : ""))
       .join("") +
     "</div>" +
-    small(review ? "Private review" : "Customer preview") +
+    small(c.scope === "review" ? "Private review" : "Customer preview") +
     "</header>";
-  const footer =
+  return (
+    header +
+    content +
     "<footer>" +
     small("Release reference") +
     description(
       "These guides describe specific releases. Deployment settings, access and provider requirements apply.",
     ) +
-    "</footer>";
-  const data = p
-    ? await get("assets/guides/" + p.id + "-" + p.tag + ".json")
-    : null;
-  if (p && (data.id !== p.id || data.tag !== p.tag))
-    throw Error("Mismatched edition");
-  const [content, bind] = p
-    ? explorer(c, p, data, review)
-    : [hub(c, review), () => {}];
-  main.innerHTML = header + content + footer;
-  bind();
+    "</footer>"
+  );
 }
-init().catch(() => {
-  main.textContent =
-    "The guide could not load its release files. Refresh the page or contact the site owner.";
-});
+
+// Build-time and browser rendering use the same markup. Reserve the artwork's
+// space without serialising thousands of polyline coordinates in the HTML.
+export function firstPaint(c, p, fallback) {
+  const content = p
+    ? productHeader(p) + "<noscript>" + fallback + "</noscript>"
+    : hub(c, c.scope === "review");
+  return frame(c, p, content);
+}
+
+export function matchEdition(c, pathname) {
+  if (["/products/index.html", "/products/"].includes(pathname)) return null;
+  return c.items.find((p) => {
+    const base = "/products/" + p.id + "/";
+    return [
+      base,
+      base + "index.html",
+      base + p.tag + "/",
+      base + p.tag + "/index.html",
+    ].includes(pathname);
+  });
+}
+
+// Keep only a handful of verified editions in this tab. Coalesce pending
+// requests, forget failures and never persist private data to browser storage.
+export function editionCache(request) {
+  const cache = new Map();
+  return (p, priority = "auto") => {
+    const packed = p.packed && typeof DecompressionStream === "function";
+    const file =
+      "/assets/guides/" + p.id + "-" + p.tag + (packed ? ".txt" : ".json");
+    if (cache.has(file)) {
+      const current = cache.get(file);
+      cache.delete(file);
+      cache.set(file, current);
+      return current;
+    }
+    const pending = request(file, {
+      integrity: packed ? p.packed : p.integrity,
+      priority,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw Error("Missing file");
+        if (!packed) return response.json();
+        const bytes = Uint8Array.from(atob(await response.text()), (ch) =>
+          ch.charCodeAt(0),
+        );
+        const stream = new Blob([bytes])
+          .stream()
+          .pipeThrough(new DecompressionStream("gzip"));
+        return new Response(stream).json();
+      })
+      .then((data) => {
+        if (data.id !== p.id || data.tag !== p.tag)
+          throw Error("Mismatched edition");
+        return data;
+      })
+      .catch((error) => {
+        if (cache.get(file) === pending) cache.delete(file);
+        throw error;
+      });
+    if (cache.size >= 6) cache.delete(cache.keys().next().value);
+    cache.set(file, pending);
+    return pending;
+  };
+}
+
+function start() {
+  const catalogue = JSON.parse(
+    document.querySelector("#catalogue").content.textContent,
+  );
+  const review = catalogue.scope === "review";
+  const get = editionCache(window.fetch.bind(window));
+  const status = document.querySelector("#guide-status");
+  let latest = 0;
+  let art;
+  function decorate() {
+    const slot = main.querySelector(".illustration");
+    if (slot) slot.innerHTML = art ??= sculpture(catalogue.theme);
+  }
+  function target(event) {
+    const a = event.target.closest("a[href]");
+    if (!a || a.target || a.hasAttribute("download")) return;
+    const dest = new URL(a.href);
+    if (dest.origin !== location.origin || dest.hash) return;
+    const item = matchEdition(catalogue, dest.pathname);
+    if (item !== undefined) return { dest, item };
+  }
+  function clearStatus() {
+    main.removeAttribute("aria-busy");
+    status.textContent = "";
+  }
+  async function visit(dest, item, mode) {
+    const token = ++latest;
+    clearStatus();
+    const timer = setTimeout(() => {
+      if (token !== latest) return;
+      main.setAttribute("aria-busy", "true");
+      status.textContent = "Loading " + (item?.name || "guides") + "…";
+    }, 140);
+    try {
+      const data = item ? await get(item) : null;
+      if (token !== latest) return;
+      const [content, bind] = item
+        ? explorer(catalogue, item, data, review, dest.search)
+        : [hub(catalogue, review), decorate];
+      const markup = frame(catalogue, item, content);
+      if (mode === "push") {
+        history.replaceState(
+          { ...history.state, y: window.scrollY },
+          "",
+          location.href,
+        );
+        history.pushState({ y: 0 }, "", dest);
+      }
+      document.title = item
+        ? item.name + " " + item.tag + " | " + catalogue.name
+        : catalogue.name + " | Product guides";
+      document.body.dataset.id = item?.id || "";
+      document.body.dataset.tag = item?.tag || "";
+      main.innerHTML = markup;
+      bind();
+      clearStatus();
+      if (mode !== "initial") {
+        main.focus({ preventScroll: true });
+        window.scrollTo(0, mode === "pop" ? history.state?.y || 0 : 0);
+      }
+    } catch {
+      if (token !== latest) return;
+      clearStatus();
+      if (mode !== "push") main.replaceChildren();
+      status.textContent = "The guide could not load its release files. ";
+      const retry = document.createElement("button");
+      retry.textContent = "Try again";
+      retry.onclick = () => visit(dest, item, mode);
+      status.append(retry);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const initial = new URL(location.href);
+  const selected = document.body.dataset.id;
+  const item = selected ? matchEdition(catalogue, initial.pathname) : null;
+  if (
+    selected &&
+    (item?.id !== selected || item.tag !== document.body.dataset.tag)
+  )
+    throw Error("The requested edition is missing");
+  if (item) visit(initial, item, "initial");
+  else decorate();
+  main.addEventListener("click", (event) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    const next = target(event);
+    if (!next) return;
+    event.preventDefault();
+    visit(
+      next.dest,
+      next.item,
+      next.dest.href === location.href ? "replace" : "push",
+    );
+  });
+  window.addEventListener("popstate", () => {
+    const dest = new URL(location.href);
+    const page =
+      dest.pathname === "/" || dest.pathname === "/index.html"
+        ? null
+        : matchEdition(catalogue, dest.pathname);
+    if (page === undefined) return location.reload();
+    visit(dest, page, "pop");
+  });
+  const network = navigator.connection;
+  if (network?.saveData || /2g/.test(network?.effectiveType || "")) return;
+  const prepare = (p) => {
+    if (p) get(p, "low").catch(() => {});
+  };
+  for (const event of ["pointerover", "focusin"])
+    main.addEventListener(event, (e) => prepare(target(e)?.item));
+  // Only warm a small collection, after first paint. Large catalogues load
+  // on intent, never by walking every product on page load.
+  if (
+    !item &&
+    catalogue.items.length <= 3 &&
+    catalogue.items.reduce(
+      (n, p) =>
+        n +
+        (typeof DecompressionStream === "function"
+          ? p.packedBytes || p.bytes
+          : p.bytes),
+      0,
+    ) <=
+      224 * 1024
+  )
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => catalogue.items.forEach(prepare)),
+    );
+}
+
+if (main) {
+  try {
+    start();
+  } catch {
+    main.textContent =
+      "The guide could not load its release files. Refresh the page or contact the site owner.";
+  }
+}

@@ -1,12 +1,12 @@
 @font-face {
   font-family: Inter;
-  src: url(/assets/fonts/InterVariable.woff2) format("woff2");
+  src: url(/assets/fonts/InterVariable-Latin.woff2) format("woff2");
   font-weight: 100 900;
   font-display: swap;
 }
 @font-face {
   font-family: OpenMono;
-  src: url(/assets/fonts/OpenMono-Regular.woff2) format("woff2");
+  src: url(/assets/fonts/OpenMono-Regular-Latin.woff2) format("woff2");
   font-display: swap;
 }
 :root {
@@ -476,5 +476,33 @@ pre {
   }
   footer {
     margin-top: 34px;
+  }
+}
+.illustration {
+  aspect-ratio: 410 / 310;
+  width: 100%;
+  max-height: 350px;
+}
+.illustration svg {
+  display: block;
+}
+#guide-status:not(:empty) {
+  position: fixed;
+  inset: auto 16px 16px auto;
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 12px 18px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 24px #0002;
+}
+#guide-status button {
+  margin: 0 0 0 6px;
+  padding: 3px 8px;
+}
+@media (max-width: 760px) {
+  .illustration {
+    max-height: 190px;
   }
 }

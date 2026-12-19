@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildGuides, project, validate, sha } from "./guides.ts";
+import { matchEdition, editionCache } from "../guides/guide.js";
+import { createHash } from "node:crypto";
 import { compose } from "./compose.ts";
 
 const commit = "a".repeat(40);
@@ -155,7 +157,7 @@ test("three profiles retain release data and resolve local routes without cross-
       if (file.endsWith(".html")) {
         for (const [, url] of b.toString().matchAll(/(?:href|src)="(.*?)"/gu)) {
           expect(url.startsWith("/")).toBe(true);
-          expect(inv[url.slice(1)]).toBeTruthy();
+          expect(inv[url.slice(1).split("?")[0]]).toBeTruthy();
         }
       }
     }
@@ -173,26 +175,41 @@ test("every page uses its own profile's local tab and touch icons for both audie
   const { dir, profile, out } = fixture();
   const unique = new Set<string>();
   for (const theme of ["graphite", "orb", "paper"]) {
-    const icon = theme === "orb" ? "src/assets/favicon" : "guides/icons/" + theme;
+    const icon =
+      theme === "orb" ? "src/assets/favicon" : "guides/icons/" + theme;
     const url = (ext: string) => {
       const bytes = readFileSync(join(import.meta.dir, "..", icon + "." + ext));
       const name = "/assets/guide-" + sha(bytes).slice(0, 12) + "." + ext;
       unique.add(name);
       return name;
     };
-    const svg = url("svg"), png = url("png");
+    const svg = url("svg"),
+      png = url("png");
     for (const scope of ["review", "customer"]) {
       const path = join(out, theme, scope);
       const files = buildGuides({ ...profile, theme, scope }, dir, path);
-      expect(Object.keys(files).filter((f) => /\.(svg|png)$/.test(f)).sort())
-        .toEqual([svg.slice(1), png.slice(1)].sort());
+      expect(
+        Object.keys(files)
+          .filter((f) => /\.(svg|png)$/.test(f))
+          .sort(),
+      ).toEqual([svg.slice(1), png.slice(1)].sort());
       const buffer = readFileSync(join(path, png));
-      expect([buffer.readUInt32BE(16), buffer.readUInt32BE(20)]).toEqual([180, 180]);
-      for (const file of Object.keys(files).filter((f) => f.endsWith(".html"))) {
+      expect([buffer.readUInt32BE(16), buffer.readUInt32BE(20)]).toEqual([
+        180, 180,
+      ]);
+      for (const file of Object.keys(files).filter((f) =>
+        f.endsWith(".html"),
+      )) {
         const head = readFileSync(join(path, file), "utf8").split("</head>")[0];
-        expect(head).toContain(`rel="icon" type="image/svg+xml" sizes="any" href="${svg}"`);
-        expect(head).toContain(`rel="icon" type="image/png" sizes="180x180" href="${png}"`);
-        expect(head).toContain(`rel="apple-touch-icon" sizes="180x180" href="${png}"`);
+        expect(head).toContain(
+          `rel="icon" type="image/svg+xml" sizes="any" href="${svg}"`,
+        );
+        expect(head).toContain(
+          `rel="icon" type="image/png" sizes="180x180" href="${png}"`,
+        );
+        expect(head).toContain(
+          `rel="apple-touch-icon" sizes="180x180" href="${png}"`,
+        );
       }
     }
   }
@@ -231,4 +248,107 @@ test("static routes bind the edition and retain the notice with scripts disabled
   expect(html).toContain('data-tag="v1.0.0"');
   expect(html).toContain("Reference only");
   expect(html).not.toContain("PRIVATE_SETUP_SENTINEL");
+});
+
+test("first paint includes working navigation, a bounded shell and the correct product notice", () => {
+  const { dir, profile, out } = fixture();
+  buildGuides(profile, dir, out);
+  const bytes = (file: string) => readFileSync(join(out, file));
+  const html = bytes("index.html").toString();
+  expect(html).toContain('<article class="card">');
+  expect(html).toContain("/products/example/v1.0.0/index.html?view=features");
+  expect(html).toContain('<template id="catalogue">');
+  expect(html).not.toContain("INTERNAL_SENTINEL");
+  const route = bytes("products/example/index.html").toString();
+  expect(route).toContain('<section class="product">');
+  expect(route).toContain("<h1>Example</h1>");
+  const shell = Array.from(
+    html.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g),
+    (m) => m[1],
+  );
+  const total = [...new Set(shell)].reduce(
+    (n, file) => n + bytes(file).length,
+    Buffer.byteLength(html),
+  );
+  expect(total).toBeLessThan(200 * 1024);
+});
+
+test("recognises exact guide paths and ignores unrelated destinations", () => {
+  const product = { id: "example", tag: "v1.0.0" };
+  const c = { items: [product] };
+  expect(matchEdition(c, "/products/index.html")).toBeNull();
+  for (const path of [
+    "/products/example/",
+    "/products/example/v1.0.0/index.html",
+  ])
+    expect(matchEdition(c, path)).toBe(product);
+  for (const path of [
+    "/",
+    "/products/example/v2.0.0/",
+    "/products/example/v1.0.0/full",
+    "/privacy/",
+    "/assets/guides/example-v1.0.0.json",
+  ])
+    expect(matchEdition(c, path)).toBeUndefined();
+});
+
+test("the small transfer copy is exactly the approved audience JSON", async () => {
+  for (const scope of ["review", "customer"]) {
+    const { dir, profile, out } = fixture();
+    const d = structuredClone(sample);
+    d.examples[0].example = "A repeated review example. ".repeat(120);
+    const bytes = JSON.stringify(d);
+    writeFileSync(join(dir, "example.json"), bytes);
+    profile.products[0].sha256 = sha(bytes);
+    buildGuides({ ...profile, scope }, dir, out);
+    const load = (file: string) => readFileSync(join(out, file));
+    const [item] = JSON.parse(
+      load("assets/guides/catalogue.json").toString(),
+    ).items;
+    const raw = load("assets/guides/example-v1.0.0.json");
+    const packed = load("assets/guides/example-v1.0.0.txt");
+    expect(packed.length).toBeLessThan(raw.length);
+    expect(item.packedBytes).toBe(packed.length);
+    expect(
+      Buffer.from(
+        Bun.gunzipSync(Buffer.from(packed.toString(), "base64")),
+      ).equals(raw),
+    ).toBe(true);
+    let requests = 0;
+    const fetchEdition = editionCache(
+      async (path: string, opts: RequestInit) => {
+        requests++;
+        const body = load(path);
+        expect(opts.integrity).toBe(
+          "sha256-" + createHash("sha256").update(body).digest("base64"),
+        );
+        return new Response(body);
+      },
+    );
+    const first = fetchEdition(item);
+    const next = fetchEdition(item);
+    expect(first).toBe(next);
+    expect(await first).toEqual(JSON.parse(raw.toString()));
+    await fetchEdition(item);
+    expect(requests).toBe(1);
+    if (scope === "customer")
+      expect(raw.toString()).not.toContain("INTERNAL_SENTINEL");
+  }
+});
+
+test("failed, stale and evicted editions are fetched again", async () => {
+  const p = { id: "example", tag: "v1.0.0" };
+  let attempts = 0;
+  const load = editionCache(async (url: string) => {
+    attempts++;
+    if (attempts === 1) return new Response(null, { status: 404 });
+    const id = url.split("/").pop()!.split("-")[0];
+    return Response.json({ id, tag: attempts === 2 ? "v2.0.0" : p.tag });
+  });
+  await expect(load(p)).rejects.toThrow("Missing file");
+  await expect(load(p)).rejects.toThrow("Mismatched edition");
+  expect(await load(p)).toEqual(p);
+  for (let n = 0; n < 6; n++) await load({ ...p, id: "example" + n });
+  await load(p);
+  expect(attempts).toBe(10);
 });
