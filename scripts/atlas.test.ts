@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compile, prepare } from "./atlas";
 import { hostCompatibility, type Row } from "./atlas-data";
-import { pluginNotice } from "../guides/atlas.js";
+import { checkGuide, pluginNotice } from "../guides/atlas.js";
 const services = [
   "orchard",
   "basket",
@@ -351,6 +351,138 @@ test("rejects stale releases, incomplete references and unreviewed plugin change
   }
   write(join(input, "plugins/editions/extra.json"), {});
   expect(() => prepare(input)).toThrow("plugin files");
+});
+
+test("review and rendering accept pinned upstream code and release-specific links", () => {
+  const { input } = fixture();
+  const file = join(input, "ledger.json");
+  const d = doc(file);
+  const repo = "https://github.com/example-owner/ledger";
+  const upstream =
+    "https://github.com/example-upstream/lib/blob/" +
+    "b".repeat(40) +
+    "/src/order.ts#L3-L9";
+  d.journeys[0].sources = ["docs/orders.md", upstream];
+  d.operations.get.links = [
+    ["Implementation", upstream],
+    ["Discussion", "issues/4"],
+  ];
+  d.routes[0].declaration = "src/page.rs#L8";
+  d.interfaces[0].links = [["Review", repo + "/pull/9"]];
+  d.roadmap.master = "c".repeat(40);
+  d.roadmap.entries[0].paths = [
+    { method: "GET", path: "/status", source: "src/status.rs#L4" },
+  ];
+  d.roadmap.entries.push({
+    title: "Release",
+    evidence: repo + "/releases/tag/" + tag,
+  });
+  write(file, d);
+  const guide = prepare(input).products.find((p: Row) => p.id === "ledger")!;
+  expect(guide.journeys[0].sources).toEqual([
+    d.base + "docs/orders.md",
+    upstream,
+  ]);
+  expect(guide.routes[0].declaration).toBe(d.base + "src/page.rs#L8");
+  expect(guide.operations[0].links[1][1]).toBe(repo + "/issues/4");
+  expect(record(guide, guide, "operations", guide.operations[0])).toContain(
+    upstream,
+  );
+  expect(guide.roadmap[0].paths[0].source).toContain(
+    "/blob/" + d.roadmap.master + "/",
+  );
+  expect(guide.roadmap[1].review).toBe(repo + "/releases/tag/" + tag);
+  const preview = {
+    ...guide,
+    kind: "plugin",
+    roadmap: [
+      { title: "Development", review: repo + "/tree/" + d.roadmap.master },
+    ],
+  };
+  expect(() => checkGuide(preview)).not.toThrow();
+});
+
+test("unsupported destinations cannot enter a proposed review receipt", () => {
+  const { input } = fixture();
+  const outside = "https://example.test/guide";
+  const repo = "https://github.com/example-owner/ledger";
+  const cases: [string, (d: Row) => void][] = [
+    ["ledger", (d) => (d.journeys[0].sources = [outside])],
+    ["ledger", (d) => (d.operations.get.links = [["Guide", outside]])],
+    ["ledger", (d) => (d.interfaces[0].declaration = outside)],
+    ["ledger", (d) => (d.routes[0].links = [["Guide", repo + "/wiki"]])],
+    [
+      "ledger",
+      (d) => (d.operations.get.declaration = repo + "/blob/main/src/a.rs"),
+    ],
+    ["ledger", (d) => (d.routes[0].declaration = "docs/../README.md")],
+    [
+      "ledger",
+      (d) => (d.interfaces[0].links = [["Issue", "issues/1", "extra"]]),
+    ],
+    [
+      "ledger",
+      (d) =>
+        (d.roadmap.entries[0].ref =
+          "https://github.com/example-owner/other/pull/2"),
+    ],
+    [
+      "ledger",
+      (d) => (d.roadmap.entries[0].ref = repo + "/releases/tag/v0.9.0"),
+    ],
+    [
+      "ledger",
+      (d) => {
+        d.roadmap.master = commit;
+        d.roadmap.entries[0].paths = [{ source: outside }];
+      },
+    ],
+    ["basket", (d) => (d.operations[0].links = [["Guide", outside]])],
+    ["basket", (d) => (d.interfaces[0].links = [["Guide", outside]])],
+    ["orchard.extra", (d) => (d.operations.get.links = [["Guide", outside]])],
+  ];
+  for (const [name, change] of cases) {
+    const file = join(input, name + ".json");
+    const original = read(file);
+    const d = JSON.parse(original);
+    change(d);
+    write(file, d);
+    expect(() => prepare(input)).toThrow(/destination|evidence link/);
+    writeFileSync(file, original);
+  }
+});
+
+test("the browser independently checks every external link type", () => {
+  const { input } = fixture();
+  const d = prepare(input).products[0];
+  const href = "https://example.test/guide";
+  const invalid = (view: string, fields: Row) => {
+    const row = { ...d[view][0], ...fields };
+    expect(() => record(d, d, view, row)).toThrow("destination");
+  };
+  for (const view of ["operations", "routes", "interfaces"]) {
+    invalid(view, { source: href });
+    invalid(view, { declaration: href });
+    invalid(view, { links: [["Details", href]] });
+  }
+  for (const view of ["journeys", "recipes"])
+    invalid(view, { sources: [href] });
+  invalid("features", { source: href });
+  invalid("roadmap", { review: href });
+  invalid("roadmap", { paths: [{ source: href }] });
+  for (const docs of [
+    href,
+    d.repository + "/tree/main/docs",
+    d.repository + "/tree/" + "f".repeat(40) + "/docs",
+  ])
+    expect(() => checkGuide({ ...d, docs })).toThrow("destination");
+  expect(() => checkGuide({ ...d, repository: href, docs: null })).toThrow(
+    "destination",
+  );
+  const plugin = prepare(input).products.at(-1)!;
+  expect(() =>
+    record(plugin, plugin, "releases", { ...plugin.releases[0], source: href }),
+  ).toThrow("destination");
 });
 
 test("range checks never promise deployment or current catalogue coverage", () => {

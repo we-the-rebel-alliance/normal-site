@@ -10,10 +10,44 @@ const esc = (v) =>
 const base = "/products/index.html";
 const link = (text, href, cls = "") =>
   '<a class="' + cls + '" href="' + esc(href) + '">' + esc(text) + "</a>";
-const external = (label, href) =>
-  href
+// Source evidence may point at a pinned upstream dependency. Reviews and
+// release metadata must belong to this guide's own repository.
+const github = /^https:\/\/github\.com\/[a-zA-Z0-9][\w-]*\/[\w.-]+\/(.+)$/;
+const blob =
+  /^blob\/[a-f0-9]{40}\/[\w.@+-]+(?:\/[\w.@+-]+)*(?:#L[1-9]\d*(?:-L?[1-9]\d*)?)?$/;
+export function destination(href, kind = "source", data) {
+  const path = typeof href === "string" && github.exec(href)?.[1];
+  if (path && new URL(href).href === href) {
+    if (["source", "evidence", "review"].includes(kind) && blob.test(path))
+      return href;
+    if (data && href === data.repository + "/" + path) {
+      if (
+        kind === "docs" &&
+        /^tree\/[a-f0-9]{40}\/docs$/.test(path) &&
+        path === "tree/" + (data.sourceCommit || data.commit) + "/docs"
+      )
+        return href;
+      if (
+        /^tree\/[a-f0-9]{40}$/.test(path) &&
+        ((kind === "tree" && path === "tree/" + data.commit) ||
+          (kind === "review" && data.kind === "plugin"))
+      )
+        return href;
+      if (
+        ["evidence", "review"].includes(kind) &&
+        (/^(?:issues|pull)\/[1-9]\d*$/.test(path) ||
+          (/^releases\/tag\/v\d+\.\d+\.\d+$/.test(path) &&
+            path === "releases/tag/" + data.tag))
+      )
+        return href;
+    }
+  }
+  throw Error("Unsupported GitHub " + kind + " destination");
+}
+const external = (label, href, kind = "source", data) =>
+  href != null
     ? '<a class="source" href="' +
-      esc(href) +
+      esc(destination(href, kind, data)) +
       '" target="_blank" rel="noopener noreferrer">' +
       esc(label) +
       " ↗</a>"
@@ -202,10 +236,12 @@ const itemHeading = (p, data) =>
   para(p.summary) +
   (data
     ? '<div class="refs productLinks">' +
-      external("Developer docs", data.docs) +
+      external("Developer docs", data.docs, "docs", data) +
       external(
         "Source " + data.commit.slice(0, 8),
         data.repository + "/tree/" + data.commit,
+        "tree",
+        data,
       ) +
       '<a download href="/assets/guides/' +
       p.id +
@@ -258,8 +294,21 @@ const disclosures = (label, value) =>
     : "";
 const titleOf = (r, view) =>
   view === "releases" ? r.tag : r.title || r.name || r.path || r.id;
-const sourceOf = (r) =>
-  external(r.registration ? "Method registration" : "View source", r.source);
+const sourceOf = (r, data) =>
+  external(
+    r.registration ? "Method registration" : "View source",
+    r.source,
+    data ? "evidence" : "source",
+    data,
+  );
+
+// Exercise the same rendering paths as the browser before locking an edition.
+// Include rows that only appear after a search or a change of page.
+export function checkGuide(data) {
+  itemHeading(data, data);
+  for (const view of Object.keys(views))
+    for (const row of data[view] ?? []) record(data, data, view, row);
+}
 export function record(p, data, view, r, open = false) {
   const title = titleOf(r, view);
   if (view === "examples")
@@ -310,7 +359,7 @@ export function record(p, data, view, r, open = false) {
       para(r.developer) +
       para(r.check) +
       refs("operations", r.operations) +
-      sourceOf(r);
+      sourceOf(r, data);
   } else if (view === "roadmap") {
     body =
       para(r.benefit) +
@@ -320,7 +369,7 @@ export function record(p, data, view, r, open = false) {
         .map((x) => external(x.method + " " + x.path, x.source))
         .join("<br>") +
       refs("features", r.related ? [r.related] : []) +
-      external("Review evidence", r.review);
+      external("Review evidence", r.review, "review", data);
   } else if (view === "releases") {
     const s = r.surface;
     body =
@@ -338,7 +387,17 @@ export function record(p, data, view, r, open = false) {
             "This archive has release evidence only. No method inventory was recorded.",
           ));
   } else {
-    const links = (r.links || []).filter((pair) => pair[1] !== r.source);
+    const links = (r.links ?? []).filter((pair) => {
+      if (
+        !Array.isArray(pair) ||
+        pair.length !== 2 ||
+        typeof pair[0] !== "string" ||
+        !pair[0].trim() ||
+        typeof pair[1] !== "string"
+      )
+        throw Error("Invalid evidence link");
+      return pair[1] !== r.source;
+    });
     body =
       (r.id ? "<b>" + esc(r.id) + "</b>" : "") +
       para(r.summary) +
@@ -348,7 +407,9 @@ export function record(p, data, view, r, open = false) {
       '<div class="refs">' +
       sourceOf(r) +
       external("Declaration", r.declaration) +
-      links.map(([name, href]) => external(name, href)).join("") +
+      links
+        .map(([name, href]) => external(name, href, "evidence", data))
+        .join("") +
       "</div>" +
       disclosures("Contract", r.contract || r.request) +
       disclosures("Response codes", r.responses) +

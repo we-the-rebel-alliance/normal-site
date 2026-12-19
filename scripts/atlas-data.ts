@@ -1,6 +1,7 @@
 /** Adapters for private, reviewed inputs. Only the renderer owns executable files. */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { checkGuide, destination } from "../guides/atlas.js";
 import { sha, validate } from "./guides";
 
 export type Row = Record<string, any>;
@@ -18,13 +19,7 @@ function sameMembers(a: string[], b: string[], what: string) {
   );
 }
 function source(url: string) {
-  need(
-    /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[0-9a-f]{40}\/[^?#\s]+(?:#L\d+(?:-L?\d+)?)?$/.test(
-      url,
-    ) && !url.includes("/../"),
-    "Unpinned implementation link: " + url,
-  );
-  return url;
+  return destination(url);
 }
 function refs(ids: string[] | undefined, list: Row[], kind: string) {
   if (!ids) return;
@@ -41,16 +36,9 @@ function dictionary(obj: Row) {
   });
 }
 function reviewLink(repo: string, value: string) {
-  if (!value) return;
-
+  if (value == null) return;
   const href = value.startsWith("https://") ? value : repo + "/" + value;
-  if (href.includes("/blob/")) return source(href);
-  need(
-    href.startsWith(repo + "/") &&
-      /^(?:issues|pull)\/\d+$/.test(href.slice(repo.length + 1)),
-    "Unrecognised review reference " + href,
-  );
-  return href;
+  return destination(href, "review", { repository: repo });
 }
 
 function serviceGuide(
@@ -63,7 +51,10 @@ function serviceGuide(
   const portable = raw !== extra;
   const meta = extra.service;
   const repo = org + id;
-  const linked = (file: string) => source(extra.base + file);
+  const linked = (file: string) => {
+    need(typeof file === "string" && file, "Missing source path");
+    return source(extra.base + file);
+  };
   need(
     meta.name.toLowerCase() === id &&
       commit.test(meta.commit) &&
@@ -131,10 +122,7 @@ function serviceGuide(
       return {
         ...x,
         ...r,
-        links: x.links?.map(([label, url]: string[]) => [
-          label,
-          reviewLink(repo, url),
-        ]),
+        links: x.links ?? r.links,
       };
     });
   } else {
@@ -159,7 +147,6 @@ function serviceGuide(
       operations: dictionary(extra.operations).map((op) => ({
         ...op,
         source: linked(op.source),
-        declaration: op.declaration ? linked(op.declaration) : undefined,
       })),
       interfaces: extra.interfaces.map((i: Row) => ({
         ...i,
@@ -180,7 +167,6 @@ function serviceGuide(
     );
   }
   validate(d);
-  for (const op of d.operations) if (op.declaration) source(op.declaration);
   need(
     new Set(d.recipes.map((r: Row) => r.id)).size === d.recipes.length,
     "Duplicate cookbook",
@@ -254,7 +240,20 @@ function serviceGuide(
       d.routes.every((r: Row) => r.id && r.method && r.path && r.source),
     "Incomplete route inventory",
   );
-  d.journeys = extra.journeys;
+  const reference = (url: string) =>
+    url.startsWith("https://") ? source(url) : linked(url);
+  for (const row of [...all, ...d.interfaces]) {
+    if (row.declaration != null) row.declaration = reference(row.declaration);
+    if (row.links != null)
+      row.links = row.links.map((pair: string[]) => {
+        need(Array.isArray(pair) && pair.length === 2, "Invalid evidence link");
+        return [pair[0], reviewLink(repo, pair[1])];
+      });
+  }
+  d.journeys = extra.journeys.map((row: Row) => ({
+    ...row,
+    sources: row.sources?.map(reference),
+  }));
   for (const j of d.journeys) {
     refs(j.ids, d.features, "feature");
     if (j.op) refs([j.op], d.operations, "operation");
@@ -609,5 +608,6 @@ export function readAtlas(input: string) {
     ),
     "plugin files",
   );
+  for (const product of products) checkGuide(product);
   return { products, inputs, sources, config };
 }
