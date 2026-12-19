@@ -54,3 +54,31 @@ The first HTML response contains the real header, links, release notices and eit
 The catalogue is embedded in the page. A tab retains up to six verified editions in memory. Small collections can load after first paint when the browser permits, up to three products and a combined 224 KiB. Larger sets load when a reader points to, focuses or chooses a product. A compact base64 gzip transfer copy is produced only when it saves at least 20 percent. The original audience JSON remains available for download and older clients. Both copies contain the same information and must have identical access controls.
 
 The test suite checks the sample page and its initial assets against a 200 KiB budget, pre-rendered links, pack equivalence, cache bounds and retries. The two Latin font subsets can be regenerated with `python3 scripts/subset-guide-fonts.py` using the pinned tool versions in that file. Keep both original OFL notices with any copy.
+
+### Complete private Normal reference
+
+The complete collection is a separate, access-controlled developer site. It combines service examples, feature and API matrices, workflows, cookbooks, implementation links and plugin inventories. The guide selector distinguishes releases from development work. A plugin listing describes a standalone package. Check its declared runtime range and deployment requirements separately.
+
+Collect the following files from reviewed producer checkouts in a private directory outside the site repository.
+
+| Relative input path | Required data |
+| --- | --- |
+| `collection.json` | Repository `owner`, ordered `services` IDs, `runtime` service ID, manifest `hostKey`, `catalogue` repository ID and search `suggestions` as label and query pairs. See the [synthetic example](scripts/atlas.test.ts). |
+| `input-provenance.json` | An array of triples `[id, producerCommit, tag]` for the services and `[catalogue, producerCommit, null]` for the catalogue. Pin full commit IDs. |
+| `<id>.json` | One stable portable schema 1 export or one expanded release guide per service. Include examples, operations, interfaces, supplemental routes, journeys and the roadmap. |
+| `<id>.extra.json` | For each portable export, the matching expanded guide with reviewed display corrections. The runtime guide can record a separate implementation commit. |
+| `<runtime>.release.json` | Verified producer release metadata including the release tag, commit and engine version. |
+| `plugins/content/` and `plugins/editions/` | The two reviewed copy tables, review fingerprints and one edition file per plugin, all from the same catalogue revision. |
+
+Verify each producer release and the catalogue review before recording. Use fresh private destinations.
+
+~~~sh
+bun run scripts/atlas.ts record INPUTS NEW_RECEIPT_DIR
+bun run scripts/atlas.ts build INPUTS NEW_RECEIPT_DIR/atlas.lock.json NEW_PRIVATE_SITE
+~~~
+
+Review the proposed lock against the producer commits, implementation sources, release versions, counts and checksums. Retain the immutable inputs, accepted lock and renderer commit together. The build rechecks the selection and rendered data before writing. Run it again with the same lock in a new directory to replay a review. Generate a new candidate and review all changes whenever a source, release or renderer changes.
+
+Serve only the resulting site at the root of a private origin. The search index, downloads, transfer copies and CSV files include private data. Never copy them into the public build. The site validates compressed transfer copies against their original bytes and lists file checksums in `inventory.json`. Its initial assets are limited to 256 KiB. Search and release data load on demand.
+
+The existing `bun run check` CI gate runs `scripts/atlas.test.ts` with synthetic catalogues, replay checks and drift tests. The private replay requires the real approved files in the consuming environment. Neither command deploys anything.
