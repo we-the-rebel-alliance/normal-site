@@ -49,6 +49,7 @@ describe("normal-site build and release checks", () => {
       "assets/site.css",
       "assets/site.js",
       "assets/favicon.svg",
+      "assets/favicon.png",
       "assets/fonts/InterVariable.woff2",
       "assets/fonts/OpenMono-Regular.woff2",
       "assets/fonts/OpenMono-SemiBold.woff2",

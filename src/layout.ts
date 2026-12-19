@@ -91,12 +91,14 @@ export function renderPage(meta: PageMeta): string {
   <meta property="og:title" content="${escapeHtml(meta.title)}">
   <meta property="og:description" content="${escapeHtml(meta.description)}">
   <meta property="og:url" content="${canonicalUrl}">
-  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="icon" type="image/png" sizes="180x180" href="/assets/favicon.png">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/assets/favicon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/favicon.png">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="alternate" type="text/markdown" href="/index.md">
   <link rel="describedby" type="text/plain" href="https://itsnormal.ai/llms.txt">
-  <link rel="preload" href="/assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/assets/fonts/OpenMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/InterVariable-Latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/OpenMono-Regular-Latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/site.css">
   <script>(function(){try{var t=localStorage.getItem("normal-site-theme");if(t==="dark"||t==="light"||t==="system"){document.documentElement.dataset.theme=t;}}catch(e){}})();</script>
 </head>

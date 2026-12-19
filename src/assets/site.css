@@ -8,6 +8,15 @@
 
 @font-face {
   font-family: "Inter";
+  src: url("/assets/fonts/InterVariable-Latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-00FF, U+0152-0153, U+0160-0161, U+0178, U+017D-017E, U+2013-2014, U+2018-2019, U+201C-201D, U+2022, U+2026, U+20AC, U+2122, U+2190-2193, U+2197, U+2212;
+}
+
+@font-face {
+  font-family: "Inter";
   src: url("/assets/fonts/InterVariable-Italic.woff2") format("woff2");
   font-weight: 100 900;
   font-style: italic;
@@ -20,6 +29,15 @@
   font-weight: 400;
   font-style: normal;
   font-display: swap;
+}
+
+@font-face {
+  font-family: "OpenMono";
+  src: url("/assets/fonts/OpenMono-Regular-Latin.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-00FF, U+0152-0153, U+0160-0161, U+0178, U+017D-017E, U+2013-2014, U+2018-2019, U+201C-201D, U+2022, U+2026, U+20AC, U+2122, U+2190-2193, U+2197, U+2212;
 }
 
 @font-face {
