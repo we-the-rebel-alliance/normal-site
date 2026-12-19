@@ -275,6 +275,20 @@ export function buildGuides(profile: Row, input: string, dest: string) {
   });
   for (const file of ["guide.css", "guide.js"])
     write("assets/" + file, readFileSync(join(root, "guides", file)));
+  // Every page gets same-origin icons, even when opened directly without JS.
+  const icon = theme === "orb" ? "src/assets/favicon" : "guides/icons/" + theme;
+  const iconURL = (ext: "svg" | "png") => {
+    const bytes = readFileSync(join(root, icon + "." + ext));
+    const file = "assets/guide-" + sha(bytes).slice(0, 12) + "." + ext;
+    write(file, bytes);
+    return "/" + file;
+  };
+  const svg = iconURL("svg");
+  const png = iconURL("png");
+  const icons =
+    `<link rel="icon" type="image/png" sizes="180x180" href="${png}">` +
+    `<link rel="icon" type="image/svg+xml" sizes="any" href="${svg}">` +
+    `<link rel="apple-touch-icon" sizes="180x180" href="${png}">`;
   for (const file of [
     "InterVariable.woff2",
     "Inter-OFL.txt",
@@ -327,7 +341,8 @@ export function buildGuides(profile: Row, input: string, dest: string) {
       theme +
       '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>' +
       escape(title) +
-      '</title><link rel="stylesheet" href="/assets/guide.css"><script defer src="/assets/guide.js"></script></head><body data-id="' +
+      "</title>" + icons +
+      '<link rel="stylesheet" href="/assets/guide.css"><script defer src="/assets/guide.js"></script></head><body data-id="' +
       (selected?.id || "") +
       '" data-tag="' +
       (selected?.tag || "") +

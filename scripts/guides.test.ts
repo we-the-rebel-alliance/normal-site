@@ -169,6 +169,35 @@ test("three profiles retain release data and resolve local routes without cross-
     datum = doc;
   }
 });
+test("every page uses its own profile's local tab and touch icons for both audiences", () => {
+  const { dir, profile, out } = fixture();
+  const unique = new Set<string>();
+  for (const theme of ["graphite", "orb", "paper"]) {
+    const icon = theme === "orb" ? "src/assets/favicon" : "guides/icons/" + theme;
+    const url = (ext: string) => {
+      const bytes = readFileSync(join(import.meta.dir, "..", icon + "." + ext));
+      const name = "/assets/guide-" + sha(bytes).slice(0, 12) + "." + ext;
+      unique.add(name);
+      return name;
+    };
+    const svg = url("svg"), png = url("png");
+    for (const scope of ["review", "customer"]) {
+      const path = join(out, theme, scope);
+      const files = buildGuides({ ...profile, theme, scope }, dir, path);
+      expect(Object.keys(files).filter((f) => /\.(svg|png)$/.test(f)).sort())
+        .toEqual([svg.slice(1), png.slice(1)].sort());
+      const buffer = readFileSync(join(path, png));
+      expect([buffer.readUInt32BE(16), buffer.readUInt32BE(20)]).toEqual([180, 180]);
+      for (const file of Object.keys(files).filter((f) => f.endsWith(".html"))) {
+        const head = readFileSync(join(path, file), "utf8").split("</head>")[0];
+        expect(head).toContain(`rel="icon" type="image/svg+xml" sizes="any" href="${svg}"`);
+        expect(head).toContain(`rel="icon" type="image/png" sizes="180x180" href="${png}"`);
+        expect(head).toContain(`rel="apple-touch-icon" sizes="180x180" href="${png}"`);
+      }
+    }
+  }
+  expect(unique.size).toBe(6);
+});
 test("brand overlays and editorial content are text", () => {
   const { dir, profile, out } = fixture();
   profile.products[0].summary = '<script src="bad"></script>';
