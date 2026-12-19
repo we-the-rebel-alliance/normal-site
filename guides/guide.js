@@ -322,6 +322,8 @@ async function init() {
   const c = await get("assets/guides/catalogue.json"),
     review = c.scope === "review";
   const p = c.items.find((r) => r.id === document.body.dataset.id);
+  if (document.body.dataset.id && p?.tag !== document.body.dataset.tag)
+    throw Error("The requested edition is missing");
   const header =
     '<header><a class="brand" href="/products/index.html">' +
     mark(c.theme) +
@@ -340,13 +342,13 @@ async function init() {
       "These guides describe specific releases. Deployment settings, access and provider requirements apply.",
     ) +
     "</footer>";
+  const data = p
+    ? await get("assets/guides/" + p.id + "-" + p.tag + ".json")
+    : null;
+  if (p && (data.id !== p.id || data.tag !== p.tag))
+    throw Error("Mismatched edition");
   const [content, bind] = p
-    ? explorer(
-        c,
-        p,
-        await get("assets/guides/" + p.id + "-" + p.tag + ".json"),
-        review,
-      )
+    ? explorer(c, p, data, review)
     : [hub(c, review), () => {}];
   main.innerHTML = header + content + footer;
   bind();

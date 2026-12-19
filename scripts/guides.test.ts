@@ -19,7 +19,7 @@ const sample = {
       status: "Conditional",
       area: "Records",
       benefit: "Browse records",
-      setup: "A reader role is required.",
+      setup: "PRIVATE_SETUP_SENTINEL",
       operations: ["list"],
     },
   ],
@@ -29,7 +29,7 @@ const sample = {
       title: "Read a record",
       benefit: "Find the right record",
       example: "Look up your order.",
-      setup: "Sign in.",
+      setup: "Sign in with a reader role.",
     },
   ],
   operations: [
@@ -108,6 +108,7 @@ test("customer build keeps limits and omits implementation fields", () => {
   for (const word of [
     "INTERNAL_SENTINEL",
     "NEVER_COPY",
+    "PRIVATE_SETUP_SENTINEL",
     "Private fixture",
     "source",
     "/records",
@@ -116,6 +117,9 @@ test("customer build keeps limits and omits implementation fields", () => {
   ])
     expect(c).not.toContain(word);
   const d = structuredClone(sample);
+  d.examples[0].setup = "";
+  expect(() => project(d, "customer")).toThrow();
+  d.examples[0].setup = "Approved requirement";
   d.examples[0].example = "https://github.com/example/private";
   expect(() => project(d, "customer")).toThrow();
 });
@@ -182,4 +186,17 @@ test("the optional apex composition accepts customer-only builds and preserves t
     expect(
       readFileSync(join(out, path)).includes(Buffer.from("INTERNAL_SENTINEL")),
     ).toBe(false);
+});
+
+test("static routes bind the edition and retain the notice with scripts disabled", () => {
+  const { dir, profile, out } = fixture();
+  const products = [{ ...profile.products[0], notice: "Reference only" }];
+  buildGuides({ ...profile, products }, dir, out);
+  const html = readFileSync(
+    join(out, "products/example/v1.0.0/index.html"),
+    "utf8",
+  );
+  expect(html).toContain('data-tag="v1.0.0"');
+  expect(html).toContain("Reference only");
+  expect(html).not.toContain("PRIVATE_SETUP_SENTINEL");
 });

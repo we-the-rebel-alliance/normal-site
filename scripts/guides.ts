@@ -114,7 +114,9 @@ export function project(d: Row, scope: "review" | "customer") {
   const { id, name, tag } = d;
   const examples = d.examples.map((e: Row) => {
     const f = d.features.find((r: Row) => r.id === e.feature);
-    const setup = [...new Set([e.setup, f.setup].filter(Boolean))].join(" ");
+    // Full feature setup can include private engineering notes.
+    if (f.status !== "Released") strings(e, ["setup"]);
+    const setup = e.setup || "";
     return {
       title: e.title,
       benefit: e.benefit,
@@ -280,6 +282,8 @@ export function buildGuides(profile: Row, input: string, dest: string) {
               "</h3><p>" +
               escape(e.benefit) +
               "</p><p>" +
+              escape(e.example) +
+              "</p><p>" +
               escape(e.status) +
               " · " +
               escape(e.setup) +
@@ -297,7 +301,9 @@ export function buildGuides(profile: Row, input: string, dest: string) {
               escape(r.name) +
               " " +
               r.tag +
-              "</a></p>",
+              "</a> " +
+              escape(r.notice) +
+              "</p>",
           )
           .join("");
     return (
@@ -307,11 +313,14 @@ export function buildGuides(profile: Row, input: string, dest: string) {
       escape(title) +
       '</title><link rel="stylesheet" href="/assets/guide.css"><script defer src="/assets/guide.js"></script></head><body data-id="' +
       (selected?.id || "") +
+      '" data-tag="' +
+      (selected?.tag || "") +
       '"><main id="guide"><h1>' +
       escape(title) +
       "</h1><p>" +
       escape(selected?.summary || intro) +
       "</p><noscript>" +
+      (selected?.notice ? "<p>" + escape(selected.notice) + "</p>" : "") +
       fallback +
       "</noscript></main></body></html>\n"
     );
