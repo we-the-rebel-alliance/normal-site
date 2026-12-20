@@ -1,0 +1,14 @@
+{
+  "name": "@we-the-rebel-alliance/normal-site",
+  "version": "0.0.0-beta",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "bun@1.4.4",
+  "scripts": {
+    "build": "bun run scripts/build.ts",
+    "release": "bun run scripts/release.ts",
+    "test": "bun test scripts",
+    "check": "bun run build && bun test scripts"
+  }
+}
