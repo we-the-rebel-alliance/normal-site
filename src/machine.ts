@@ -16,7 +16,7 @@ ${sitemapUrls}
 `,
     "llms.txt": `# Normal (itsnormal.ai)
 
-> Normal is an assistant with a Computer of its own. It is in development and open by invitation. The self-host composition is in development with no public release yet.
+> Normal is an assistant with his own Computer. It is in development and open by invitation. The self-host composition is in development with no public release yet.
 
 ## Pages
 - https://itsnormal.ai/ : Product overview
@@ -32,7 +32,7 @@ ${sitemapUrls}
 `,
     "index.md": `# Normal
 
-An assistant with a Computer of its own. Normal is in development and open by invitation.
+An assistant with his own Computer. Normal is in development and open by invitation.
 
 The self-host composition is in development with no public release yet.
 

@@ -46,7 +46,7 @@ export function buildPrivacyBrowserPage(): string {
     <li><strong>Explicit per-tab consent:</strong> Ordinary tabs remain completely invisible to agents unless you click the Normal toolbar icon on that tab. Clicking the icon again detaches the debugger immediately.</li>
     <li><strong>Fail-closed CDP deny-list:</strong> Cookie reads, storage extraction, <code>Fetch.*</code> interception, <code>Browser.*</code> commands, and cross-target <code>Target.*</code> attachment are blocked at the extension boundary.</li>
     <li><strong>Cross-origin and header redaction:</strong> Cross-origin child frames detach automatically, and <code>Cookie</code> and <code>Authorization</code> headers are redacted from network events.</li>
-    <li><strong>No remote code:</strong> All JavaScript and CSS runs from the signed extension package. No remote code is fetched or executed.</li>
+    <li><strong>No remote code:</strong> All JavaScript and CSS runs from the extension package. No remote code is fetched or executed.</li>
   </ul>
 
   <h2>5. Permissions disclosure</h2>

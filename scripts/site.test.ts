@@ -150,12 +150,16 @@ describe("normal-site build and release checks", () => {
   });
 
   test("sends nobody to an address that does not work and promises no app that does not exist", () => {
-    const forbidden =
-      /(?:app|console|status|docs|releases)\.itsnormal\.ai|@itsnormal\.ai|available today|Normal (?:Desktop|Cloud|Web|Console)\b/u;
-    const files = listFiles(outDir).filter((file) => !file.startsWith("assets/") || file.endsWith("site.js"));
+    const forbidden = /[\w-]+\.itsnormal\.ai|@itsnormal\.ai|mailto:|available today|\bnormal (?:desktop|cloud|web|console)\b/iu;
+    const readable = (text: string) =>
+      text.replace(/&#64;|%40/gu, "@").replace(/&#46;|%2e/giu, ".").replace(/&nbsp;|&#160;|\s+/gu, " ");
+    for (const old of ["https://APP.itsnormal.ai/", "mailto:team&#64;example.com", "Normal&nbsp;Desktop", "x%40itsnormal.ai"]) {
+      expect(readable(old)).toMatch(forbidden);
+    }
+    const files = listFiles(outDir).filter((file) => !/\.(?:woff2|png)$/u.test(file));
     expect(files.length).toBeGreaterThan(ROUTES.length);
     for (const file of files) {
-      const text = readFileSync(path.join(outDir, file), "utf8");
+      const text = readable(readFileSync(path.join(outDir, file), "utf8"));
       expect({ file, forbidden: text.match(forbidden)?.[0] ?? null }).toEqual({ file, forbidden: null });
     }
   });

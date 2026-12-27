@@ -4,7 +4,7 @@ export function buildHomePage(): string {
   return renderPage({
     path: "index.html",
     navKey: "home",
-    title: "Normal | An assistant with a Computer of its own",
+    title: "Normal | An assistant with his own Computer",
     description:
       "Say what you need, and Norm works on it on a Computer that is yours alone. Normal is in development and open by invitation.",
     canonicalPath: "/",
@@ -14,7 +14,7 @@ export function buildHomePage(): string {
     <span class="tag">By invitation</span>
     <span>Normal is in development</span>
   </div>
-  <h1>An assistant with a Computer of its own</h1>
+  <h1>An assistant with his own Computer</h1>
   <p class="lead">
     You say what you need. Norm works on it, on a Computer that is yours alone. You can watch, step in, or close the page and come back later.
   </p>
@@ -29,11 +29,11 @@ export function buildHomePage(): string {
   <ul class="spec-list">
     <li>
       <span class="spec-key">Files and code</span>
-      <span class="spec-val">Norm writes, runs and corrects things on his own Computer and not on yours.</span>
+      <span class="spec-val">Norm writes, runs and corrects things on that Computer.</span>
     </li>
     <li>
       <span class="spec-key">Your tools</span>
-      <span class="spec-val">Connect mail, calendar, code, documents and others one by one with plugins. You can disconnect each of them again.</span>
+      <span class="spec-val">Connect mail, calendar, code, documents and others one by one with plugins.</span>
     </li>
     <li>
       <span class="spec-key">Decisions</span>
@@ -49,7 +49,7 @@ export function buildHomePage(): string {
     </li>
     <li>
       <span class="spec-key">Your browser</span>
-      <span class="spec-val">Lend Norm a single tab with the <a href="/browser">Normal Browser extension</a>, and take it back with one click.</span>
+      <span class="spec-val">Lend Norm a single tab with the <a href="/browser">Normal Browser extension</a>, and take it back whenever you want.</span>
     </li>
   </ul>
 </section>

@@ -27,7 +27,7 @@ export function buildTermsPage(): string {
 
   <h2>2. Your content and outputs</h2>
   <p>
-    You retain all ownership rights to the prompts, files, documents, memory pages, and artifacts you submit to or create with Normal. You grant Normal only the limited technical licence necessary to host, process, and transmit your content to deliver the services you request.
+    You retain all ownership rights to the prompts, files, documents, memory pages, and artifacts you submit to or create with Normal. You grant Normal only the limited technical licence necessary to host, process, and transmit your content to deliver the services you request. Speech and model features also send your content to outside providers, as the <a href="/privacy">Privacy Policy</a> describes.
   </p>
 
   <h2>3. Agent actions and approvals</h2>

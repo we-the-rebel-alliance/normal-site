@@ -23,7 +23,7 @@ export function buildDownloadPage(): string {
   <div class="sec-kicker">Desktop</div>
   <h2>No desktop app to download yet</h2>
   <p>
-    An app for Macs with an Apple chip comes first. Versions for Windows and Linux have no date.
+    There is no date yet for macOS, Linux or Windows.
   </p>
 </section>
 
@@ -31,7 +31,7 @@ export function buildDownloadPage(): string {
   <div class="sec-kicker">Extension</div>
   <h2>Normal Browser</h2>
   <p>
-    The extension lends single tabs of Chrome, Brave, Edge or Arc to an agent. Its release comes with checksums, and the guide shows how to check them.
+    The extension lends single tabs of Chrome, Brave, Edge or Arc to an agent. It needs a local relay on your computer. Its release comes with checksums, and the guide shows how to check them.
   </p>
   <div class="actions">
     <a class="btn btn-primary" href="/browser">Extension guide</a>

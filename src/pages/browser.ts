@@ -11,7 +11,7 @@ mkdir -p unpacked && tar -xzf normal-browser-unpacked-0.1.2.tar.gz -C unpacked`;
     path: "browser/index.html",
     navKey: "browser",
     title: "Normal Browser Extension | Normal",
-    description: "Install the white-labelled Normal Browser Chromium MV3 extension so your Normal agent can use tabs you lend it and hand logins back cleanly.",
+    description: "Install the Normal Browser Chromium MV3 extension so your Normal agent can use tabs you lend it and hand logins back cleanly.",
     canonicalPath: "/browser",
     bodyHtml: `
 <section aria-label="Normal Browser extension">
