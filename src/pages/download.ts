@@ -1,12 +1,17 @@
-import { renderPage } from "../layout.ts";
+import { escapeHtml, renderPage, type SiteConfig } from "../layout.ts";
 
-export function buildDownloadPage(): string {
+export function buildDownloadPage(config: SiteConfig = {}): string {
+  const signInButton = config.appUrl
+    ? `\n    <a class="btn" href="${escapeHtml(config.appUrl)}" rel="noopener">Sign in</a>`
+    : "";
+
   return renderPage({
     path: "download/index.html",
     navKey: "download",
     title: "Download | Normal",
     description: "Normal runs in your browser. There is no desktop app to download yet. The Normal Browser extension is available.",
     canonicalPath: "/download",
+    config,
     bodyHtml: `
 <section aria-label="Download Normal">
   <div class="eyebrow">
@@ -15,8 +20,12 @@ export function buildDownloadPage(): string {
   </div>
   <h1>Get Normal</h1>
   <p class="lead">
-    Normal runs in your browser, so you need no app. Open the link in your invitation. There is no open sign-up yet.
+    Normal runs in your browser, so you need no app. Open your invitation link or enter your code on the <a href="/join">invitation page</a>. There is no open sign-up yet.
   </p>
+  <div class="actions">
+    <a class="btn btn-primary" href="/join">I have an invitation</a>${signInButton}
+    <a class="btn" href="/prices">See prices</a>
+  </div>
 </section>
 
 <section class="sec" aria-label="Desktop app">

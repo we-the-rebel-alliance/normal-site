@@ -1,10 +1,39 @@
+export interface SiteConfig {
+  readonly appUrl?: string;
+}
+
 export interface PageMeta {
   readonly path: string;
-  readonly navKey: "home" | "download" | "browser" | "selfhost" | "support" | "legal" | "none";
+  readonly navKey: "home" | "prices" | "download" | "browser" | "selfhost" | "support" | "join" | "legal" | "none";
   readonly title: string;
   readonly description: string;
   readonly canonicalPath: string;
   readonly bodyHtml: string;
+  readonly config?: SiteConfig;
+}
+
+export function normalizeAppUrl(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid app URL: ${JSON.stringify(raw)}`);
+  }
+  const isLocalHttp =
+    parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+  if (parsed.protocol !== "https:" && !isLocalHttp) {
+    throw new Error(`App URL must use https (got ${parsed.protocol}): ${JSON.stringify(raw)}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("App URL must not include credentials");
+  }
+  if (parsed.hash || parsed.search) {
+    throw new Error("App URL must not include a query string or fragment");
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/u, "");
+  return `${parsed.origin}${cleanPath}`;
 }
 
 const NAV_ITEMS: ReadonlyArray<{
@@ -14,10 +43,11 @@ const NAV_ITEMS: ReadonlyArray<{
   readonly href: string;
 }> = [
   { key: "home", num: "01", label: "Normal", href: "/" },
-  { key: "download", num: "02", label: "Download", href: "/download" },
-  { key: "browser", num: "03", label: "Browser", href: "/browser" },
-  { key: "selfhost", num: "04", label: "Self-host", href: "/self-host" },
-  { key: "support", num: "05", label: "Support", href: "/support" },
+  { key: "prices", num: "02", label: "Prices", href: "/prices" },
+  { key: "download", num: "03", label: "Download", href: "/download" },
+  { key: "browser", num: "04", label: "Browser", href: "/browser" },
+  { key: "selfhost", num: "05", label: "Self-host", href: "/self-host" },
+  { key: "support", num: "06", label: "Support", href: "/support" },
 ];
 
 export function escapeHtml(raw: string): string {
@@ -46,9 +76,16 @@ function renderNavList(activeKey: string): string {
   return `<ul>\n            ${items}\n          </ul>`;
 }
 
+function renderSignInFoot(appUrl: string | undefined): string {
+  if (!appUrl) return "";
+  return `<a class="btn btn-rail" href="${escapeHtml(appUrl)}" rel="noopener">Sign in</a>`;
+}
+
 export function renderPage(meta: PageMeta): string {
   const canonicalUrl = `https://itsnormal.ai${meta.canonicalPath}`;
   const navHtml = renderNavList(meta.navKey);
+  const appUrl = meta.config?.appUrl;
+  const signInFoot = renderSignInFoot(appUrl);
   return `<!doctype html>
 <html lang="en" data-theme="system">
 <!--
@@ -56,6 +93,8 @@ export function renderPage(meta: PageMeta): string {
 
   FOR PEOPLE
   - Home             /
+  - Prices           /prices
+  - Invitation       /join
   - Download         /download
   - Normal Browser   /browser
   - Self-host        /self-host
@@ -84,8 +123,9 @@ export function renderPage(meta: PageMeta): string {
   <meta property="og:title" content="${escapeHtml(meta.title)}">
   <meta property="og:description" content="${escapeHtml(meta.description)}">
   <meta property="og:url" content="${canonicalUrl}">
-  <link rel="icon" type="image/png" sizes="180x180" href="/assets/favicon.png">
   <link rel="icon" type="image/svg+xml" sizes="any" href="/assets/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/favicon.png">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="alternate" type="text/markdown" href="/index.md">
@@ -104,6 +144,7 @@ export function renderPage(meta: PageMeta): string {
       <span>normal</span>
     </a>
     <div class="topbar-right">
+      ${appUrl ? `<a class="btn btn-top" href="${escapeHtml(appUrl)}" rel="noopener">Sign in</a>` : ""}
       <button type="button" class="menu-btn" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" aria-label="Toggle navigation">
         <span></span>
         <span></span>
@@ -116,6 +157,7 @@ export function renderPage(meta: PageMeta): string {
       ${navHtml}
     </nav>
     <div class="rail-foot" style="margin-top:24px;">
+      ${signInFoot}
       <button type="button" class="theme-btn" data-theme-toggle>
         <span>Theme</span>
         <span data-theme-label>System</span>
@@ -133,6 +175,7 @@ export function renderPage(meta: PageMeta): string {
         ${navHtml}
       </nav>
       <div class="rail-foot">
+        ${signInFoot}
         <button type="button" class="theme-btn" data-theme-toggle>
           <span>Theme</span>
           <span data-theme-label>System</span>
@@ -149,6 +192,8 @@ export function renderPage(meta: PageMeta): string {
             <div class="footer-col">
               <h4>Product</h4>
               <ul>
+                <li><a href="/prices">Prices</a></li>
+                <li><a href="/join">Invitation</a></li>
                 <li><a href="/download">Download</a></li>
                 <li><a href="/browser">Normal Browser Extension</a></li>
               </ul>

@@ -33,14 +33,27 @@ function stripVisibleText(html: string): string {
     .trim();
 }
 
+function decodePercentUtf8(input: string): string {
+  return input.replace(/(?:%[0-9a-f]{2})+/giu, (seq) => {
+    try {
+      return decodeURIComponent(seq);
+    } catch {
+      const bytes = Uint8Array.from(seq.match(/[0-9a-f]{2}/giu) ?? [], (h) => parseInt(h, 16));
+      return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    }
+  });
+}
+
 describe("normal-site build and release checks", () => {
   const outDir = mkdtempSync(path.join(os.tmpdir(), "normal-site-test-"));
   tempDirs.push(outDir);
   buildSite(outDir);
 
-  test("builds every required route, machine file, and self-hosted font", () => {
+  test("builds every required route, machine file, Norm asset, and self-hosted font", () => {
     const expectedFiles = [
       "index.html",
+      "prices/index.html",
+      "join/index.html",
       "download/index.html",
       "browser/index.html",
       "self-host/index.html",
@@ -61,6 +74,12 @@ describe("normal-site build and release checks", () => {
       "assets/site.js",
       "assets/favicon.svg",
       "assets/favicon.png",
+      "assets/favicon-32.png",
+      "assets/favicon-16.png",
+      "assets/icon-192.png",
+      "assets/icon-512.png",
+      "assets/norm-dark-512.png",
+      "assets/norm-light-512.png",
       "assets/fonts/InterVariable.woff2",
       "assets/fonts/OpenMono-Regular.woff2",
       "assets/fonts/OpenMono-SemiBold.woff2",
@@ -68,6 +87,21 @@ describe("normal-site build and release checks", () => {
     for (const rel of expectedFiles) {
       expect({ file: rel, exists: existsSync(path.join(outDir, rel)) }).toEqual({ file: rel, exists: true });
     }
+  });
+
+  test("uses pure-vector Norm favicon with no embedded PNG data URL", () => {
+    const svg = readFileSync(path.join(outDir, "assets/favicon.svg"), "utf8");
+    expect(svg).toContain("<svg");
+    expect(svg).not.toContain("data:image/");
+    expect(svg).not.toContain("<image");
+
+    const home = readFileSync(path.join(outDir, "index.html"), "utf8");
+    expect(home).toContain("/assets/norm-dark-512.png");
+    expect(home).toContain("/assets/norm-light-512.png");
+    expect(home).toContain("/assets/favicon.svg");
+    expect(home).toContain("/assets/favicon-32.png");
+    expect(home).toContain("/assets/favicon-16.png");
+    expect(home).toContain("/assets/favicon.png");
   });
 
   test("loads zero external fonts, scripts, or stylesheets and resolves every internal href", () => {
@@ -92,6 +126,96 @@ describe("normal-site build and release checks", () => {
       }
     }
     expect(titles.size).toBe(ROUTES.length);
+  });
+
+  test("shows decided prices and allowances honestly with checkout closed", () => {
+    const prices = readFileSync(path.join(outDir, "prices/index.html"), "utf8");
+    for (const term of [
+      "Paid checkout is not open yet",
+      "Prices exclude VAT",
+      "$0 / mo",
+      "$0.50 / mo",
+      "$20 / mo",
+      "$6 / mo",
+      "$60 / mo",
+      "$20 / mo",
+      "$200 / mo",
+      "$75 / mo",
+      "$25 / seat / mo",
+      "$8 / seat / mo",
+      "100 h / mo awake",
+      "160 h / mo awake",
+      "250 h / mo awake",
+      "120 h / seat / mo awake",
+      "DeepSeek V4.1 Flash",
+      "Voice",
+      "Counts against allowance",
+      "No checkout fee",
+      "1.25&times;",
+      "$25",
+      "14 days",
+    ]) {
+      expect({ term, present: prices.includes(term) }).toEqual({ term, present: true });
+    }
+    expect(prices).not.toContain("$30 / mo");
+    expect(prices).not.toContain("$150 / mo");
+    expect(prices).not.toContain("$600 / mo");
+  });
+
+  test("documents invitation-code entry without email allowlists or open sign-up", () => {
+    const join = readFileSync(path.join(outDir, "join/index.html"), "utf8");
+    for (const term of [
+      "invitation code",
+      "any Google account",
+      "#code=",
+      "never sent by this site",
+      "no open sign-up",
+    ]) {
+      expect({ term, present: join.toLowerCase().includes(term.toLowerCase()) }).toEqual({
+        term,
+        present: true,
+      });
+    }
+  });
+
+  test("supports a configurable Sign in address and rejects unsafe values", () => {
+    const defaultHome = readFileSync(path.join(outDir, "index.html"), "utf8");
+    const defaultJoin = readFileSync(path.join(outDir, "join/index.html"), "utf8");
+    expect(defaultHome).not.toContain(">Sign in<");
+    expect(defaultJoin).not.toContain("data-app-url=");
+
+    const configuredDir = mkdtempSync(path.join(os.tmpdir(), "normal-site-cfg-"));
+    tempDirs.push(configuredDir);
+    buildSite(configuredDir, { appUrl: "https://example.invalid/app/" });
+
+    const cfgHome = readFileSync(path.join(configuredDir, "index.html"), "utf8");
+    const cfgJoin = readFileSync(path.join(configuredDir, "join/index.html"), "utf8");
+    expect(cfgHome).toContain('href="https://example.invalid/app"');
+    expect(cfgHome).toContain(">Sign in<");
+    expect(cfgJoin).toContain('data-app-url="https://example.invalid/app"');
+
+    const badDir = mkdtempSync(path.join(os.tmpdir(), "normal-site-bad-"));
+    tempDirs.push(badDir);
+    expect(() => buildSite(badDir, { appUrl: "javascript:alert(1)" })).toThrow();
+    expect(() => buildSite(badDir, { appUrl: "http://evil.example" })).toThrow();
+    expect(() => buildSite(badDir, { appUrl: "https://example.invalid/?code=1" })).toThrow();
+  });
+
+  test("does not promise Gmail, Slack, or file sync on product pages", () => {
+    const unshipped = /\bgmail\b|\bslack\b|\bfile[-\s]+sync\b/iu;
+    for (const file of [
+      "index.html",
+      "prices/index.html",
+      "join/index.html",
+      "download/index.html",
+      "self-host/index.html",
+      "support/index.html",
+      "llms.txt",
+      "index.md",
+    ]) {
+      const text = stripVisibleText(readFileSync(path.join(outDir, file), "utf8"));
+      expect({ file, match: text.match(unshipped)?.[0] ?? null }).toEqual({ file, match: null });
+    }
   });
 
   test("documents self-host status honestly and links it from home, download, support, sitemap, llms.txt and index.md", () => {
@@ -123,16 +247,19 @@ describe("normal-site build and release checks", () => {
     }
     for (const file of ["sitemap.xml", "llms.txt", "index.md"]) {
       const text = readFileSync(path.join(outDir, file), "utf8");
-      expect({ file, selfHostRoute: text.includes("/self-host") }).toEqual({
-        file,
-        selfHostRoute: true,
-      });
+      for (const route of ["/self-host", "/prices", "/join"]) {
+        expect({ file, route, present: text.includes(route) }).toEqual({
+          file,
+          route,
+          present: true,
+        });
+      }
     }
   });
 
   test("keeps public content free of dead documentation and private deployment claims", () => {
     const forbidden =
-      /docs\.itsnormal\.ai|private (?:repo(?:sitory)?|registry|profile)|staging (?:registry|profile)|ghcr\.io/iu;
+      /docs\.itsnormal\.ai|private (?:repo(?:sitory)?|registry|profile)|staging (?:registry|profile)|ghcr\.io|normapp-bench|soulmv/iu;
     for (const entry of ROUTES) {
       const html = readFileSync(path.join(outDir, entry.file), "utf8");
       expect({ route: entry.route, forbidden: html.match(forbidden)?.[0] ?? null }).toEqual({
@@ -151,8 +278,9 @@ describe("normal-site build and release checks", () => {
 
   test("sends nobody to an address that does not work and promises no app that does not exist", () => {
     const forbidden =
-      /[\w-]+\.itsnormal\.ai|@itsnormal\.ai|mailto\s*:|available[-\s]+today|\bnormal[-\s]+(?:desktop|cloud|web|console)\b|\beu[-\s]+resident\b|\bzero[-\s]+retention\b|\bhuddles\b|\b38[-\s]+curated\b|\bopen[-\s]+normal\b/iu;
+      /[\w-]+\.itsnormal\.ai|@itsnormal\.ai|@itsnormal\/|mailto\s*:|available[-\s]+today|\bnormal[-\s]+(?:desktop|cloud|web|console)\b|\beu[-\s]+resident\b|\bzero[-\s]+retention\b|\bhuddles\b|\b38[-\s]+curated\b|\bopen[-\s]+normal\b/iu;
     const named: Record<string, string> = {
+      "&amp;": "&",
       "&commat;": "@",
       "&period;": ".",
       "&colon;": ":",
@@ -162,13 +290,16 @@ describe("normal-site build and release checks", () => {
       "&thinsp;": " ",
     };
     const readable = (raw: string) => {
-      let text = raw;
-      for (let i = 0; i < 3; i += 1) {
+      let text = raw.replace(/<!--[\s\S]*?-->/gu, "").replace(/<wbr\s*\/?>/giu, "");
+      for (let i = 0; i < 4; i += 1) {
+        text = text.replace(
+          /&(?:amp|commat|period|colon|nbsp|ensp|emsp|thinsp);/giu,
+          (m) => named[m.toLowerCase()] ?? m,
+        );
         text = text
-          .replace(/&#x([0-9a-f]+);/giu, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-          .replace(/&#0*([0-9]+);/gu, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
-          .replace(/&(?:commat|period|colon|nbsp|ensp|emsp|thinsp);/giu, (m) => named[m.toLowerCase()] ?? m)
-          .replace(/%([0-9a-f]{2})/giu, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+          .replace(/&#x([0-9a-f]+);?/giu, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+          .replace(/&#0*([0-9]+);?/gu, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
+        text = decodePercentUtf8(text);
       }
       return text
         .replace(/[\u200B-\u200D\uFEFF\u00AD]/gu, "")
@@ -181,10 +312,18 @@ describe("normal-site build and release checks", () => {
       "support&#x40;itsnormal.ai",
       "support&commat;itsnormal.ai",
       "support&#064;itsnormal.ai",
+      "support&#64itsnormal.ai",
+      "support&amp;#64;itsnormal.ai",
       "app&#x2e;itsnormal.ai",
       "app&period;itsnormal.ai",
+      "app<wbr>.itsnormal.ai",
+      "app<!-- -->.itsnormal.ai",
       "<span>app</span>.itsnormal.ai",
+      "npx @itsnormal/browse install",
+      "mail<!-- -->to:a@b.com",
+      "mail%E2%80%8Bto:a@b.com",
       "mailto&#58;support&#64;example.com",
+      "mailto&#58a@b.com",
       "%6d%61%69%6c%74%6f%3asupport%2540example.com",
       "&#109;ailto:a@b.com",
       "&#x6d;ailto:a@b.com",
@@ -229,16 +368,24 @@ describe("normal-site build and release checks", () => {
   });
 
   test("enforces British English house style: zero em/en dashes, zero contractions, zero legacy brand leaks", () => {
-    const contractions = /\b(don't|doesn't|didn't|won't|can't|couldn't|shouldn't|wouldn't|isn't|aren't|wasn't|weren't|haven't|hasn't|hadn't|it's|that's|there's|we're|you're|they're|we've|you've|they've|i'm)\b/iu;
+    const contractions =
+      /\b(don['’]t|doesn['’]t|didn['’]t|won['’]t|can['’]t|couldn['’]t|shouldn['’]t|wouldn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|it['’]s|that['’]s|there['’]s|we['’]re|you['’]re|they['’]re|we['’]ve|you['’]ve|they['’]ve|i['’]m)\b/iu;
+    const usSpellings =
+      /\b(organization|organizations|authorization|authorizations|authorized|unauthorized|behavior|color|colors|center|centers|favor|favorable|programing)\b/iu;
     const legacyBrands = /\b(toqan|toqanjelly|jelly|foundry)\b/iu;
 
     for (const entry of ROUTES) {
       const html = readFileSync(path.join(outDir, entry.file), "utf8");
       const text = stripVisibleText(html);
+      const proseOnly = stripVisibleText(html.replace(/<code[\s\S]*?<\/code>/giu, " "));
       expect({ route: entry.route, hasDash: /[—–]/u.test(text) }).toEqual({ route: entry.route, hasDash: false });
       expect({ route: entry.route, contraction: text.match(contractions)?.[0] ?? null }).toEqual({
         route: entry.route,
         contraction: null,
+      });
+      expect({ route: entry.route, usSpelling: proseOnly.match(usSpellings)?.[0] ?? null }).toEqual({
+        route: entry.route,
+        usSpelling: null,
       });
       expect({ route: entry.route, legacy: text.match(legacyBrands)?.[0] ?? null }).toEqual({
         route: entry.route,

@@ -1,6 +1,6 @@
-import { renderPage } from "../layout.ts";
+import { renderPage, type SiteConfig } from "../layout.ts";
 
-export function buildSelfHostPage(): string {
+export function buildSelfHostPage(config: SiteConfig = {}): string {
   return renderPage({
     path: "self-host/index.html",
     navKey: "selfhost",
@@ -8,6 +8,7 @@ export function buildSelfHostPage(): string {
     description:
       "The self-host composition of Normal is in development with no public release yet.",
     canonicalPath: "/self-host",
+    config,
     bodyHtml: `
 <section aria-label="Self-host status">
   <div class="eyebrow">

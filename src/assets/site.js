@@ -65,4 +65,76 @@
       }
     });
   });
+
+  const inviteForm = document.querySelector("[data-invite-form]");
+  const inviteResult = document.querySelector("[data-invite-result]");
+  if (inviteForm && inviteResult) {
+    const input = inviteForm.querySelector('input[name="code"]');
+    const rawBase = inviteForm.getAttribute("data-app-url") || "";
+
+    const safeBase = (value) => {
+      if (!value) return "";
+      try {
+        const parsed = new URL(value);
+        const localHttp =
+          parsed.protocol === "http:" &&
+          (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+        if (parsed.protocol !== "https:" && !localHttp) return "";
+        if (parsed.username || parsed.password || parsed.search || parsed.hash) return "";
+        return parsed.origin + parsed.pathname.replace(/\/+$/u, "");
+      } catch {
+        return "";
+      }
+    };
+
+    const showResult = (rawCode) => {
+      const code = rawCode.trim();
+      inviteResult.textContent = "";
+      if (!code) {
+        inviteResult.hidden = true;
+        return;
+      }
+      const base = safeBase(rawBase);
+      const fragment = "#code=" + encodeURIComponent(code);
+      if (base) {
+        const strong = document.createElement("strong");
+        strong.textContent = "Your invitation link is ready: ";
+        const link = document.createElement("a");
+        link.href = base + fragment;
+        link.setAttribute("rel", "noopener");
+        link.textContent = "Continue with invitation";
+        const note = document.createElement("div");
+        note.className = "form-hint";
+        note.textContent = "The code stays in the URL fragment after #code=.";
+        inviteResult.append(strong, link, note);
+      } else {
+        const strong = document.createElement("strong");
+        strong.textContent = "Code prepared locally: ";
+        const snippet = document.createElement("code");
+        snippet.textContent = fragment;
+        const note = document.createElement("div");
+        note.className = "form-hint";
+        note.textContent = "Add this fragment to the app address from your invitation message.";
+        inviteResult.append(strong, snippet, note);
+      }
+      inviteResult.hidden = false;
+    };
+
+    const hashMatch = /(?:^#|&)code=([^&]+)/u.exec(window.location.hash || "");
+    if (hashMatch && hashMatch[1]) {
+      try {
+        const decoded = decodeURIComponent(hashMatch[1]);
+        if (input) input.value = decoded;
+        showResult(decoded);
+      } catch {
+        // Ignore malformed percent-encoding in the URL fragment.
+      }
+    }
+
+    inviteForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!input) return;
+      showResult(input.value);
+    });
+  }
 })();

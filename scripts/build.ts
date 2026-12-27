@@ -1,11 +1,14 @@
 #!/usr/bin/env bun
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { normalizeAppUrl, type SiteConfig } from "../src/layout.ts";
 import { buildMachineFiles } from "../src/machine.ts";
 import { buildBrowserPage } from "../src/pages/browser.ts";
 import { buildDownloadPage } from "../src/pages/download.ts";
 import { buildHomePage } from "../src/pages/home.ts";
+import { buildJoinPage } from "../src/pages/join.ts";
 import { buildNotFoundPage } from "../src/pages/not_found.ts";
+import { buildPricesPage } from "../src/pages/prices.ts";
 import { buildPrivacyPage } from "../src/pages/privacy.ts";
 import { buildPrivacyBrowserPage } from "../src/pages/privacy_browser.ts";
 import { buildSelfHostPage } from "../src/pages/selfhost.ts";
@@ -17,11 +20,13 @@ export const ROOT = path.resolve(import.meta.dir, "..");
 export interface BuiltRoute {
   readonly route: string;
   readonly file: string;
-  readonly render: () => string;
+  readonly render: (config?: SiteConfig) => string;
 }
 
 export const ROUTES: readonly BuiltRoute[] = [
   { route: "/", file: "index.html", render: buildHomePage },
+  { route: "/prices", file: "prices/index.html", render: buildPricesPage },
+  { route: "/join", file: "join/index.html", render: buildJoinPage },
   { route: "/download", file: "download/index.html", render: buildDownloadPage },
   { route: "/browser", file: "browser/index.html", render: buildBrowserPage },
   { route: "/self-host", file: "self-host/index.html", render: buildSelfHostPage },
@@ -32,10 +37,21 @@ export const ROUTES: readonly BuiltRoute[] = [
   { route: "/404.html", file: "404.html", render: buildNotFoundPage },
 ];
 
-export function buildSite(outDir = path.join(ROOT, "dist")): {
+export interface BuildOptions {
+  readonly appUrl?: string;
+}
+
+export function buildSite(
+  outDir = path.join(ROOT, "dist"),
+  options: BuildOptions = {},
+): {
   readonly outDir: string;
   readonly files: string[];
+  readonly config: SiteConfig;
 } {
+  const appUrl = normalizeAppUrl(options.appUrl);
+  const config: SiteConfig = appUrl ? { appUrl } : {};
+
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
 
@@ -44,7 +60,7 @@ export function buildSite(outDir = path.join(ROOT, "dist")): {
   for (const entry of ROUTES) {
     const full = path.join(outDir, entry.file);
     mkdirSync(path.dirname(full), { recursive: true });
-    writeFileSync(full, entry.render(), "utf8");
+    writeFileSync(full, entry.render(config), "utf8");
     written.push(entry.file);
   }
 
@@ -58,13 +74,15 @@ export function buildSite(outDir = path.join(ROOT, "dist")): {
   const assetsDest = path.join(outDir, "assets");
   cpSync(path.join(ROOT, "src", "assets"), assetsDest, { recursive: true });
 
-  return { outDir, files: written.sort() };
+  return { outDir, files: written.sort(), config };
 }
 
 if (import.meta.main) {
   const outIdx = process.argv.indexOf("--out");
   const outArg = outIdx >= 0 ? process.argv[outIdx + 1] : undefined;
+  const appUrlIdx = process.argv.indexOf("--app-url");
+  const appUrlArg = appUrlIdx >= 0 ? process.argv[appUrlIdx + 1] : process.env.NORMAL_APP_URL;
   const outDir = outArg ? path.resolve(outArg) : path.join(ROOT, "dist");
-  const result = buildSite(outDir);
+  const result = buildSite(outDir, { appUrl: appUrlArg });
   console.log(`built normal-site into ${result.outDir} (${result.files.length} rendered files + assets)`);
 }

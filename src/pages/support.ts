@@ -1,12 +1,13 @@
-import { renderPage } from "../layout.ts";
+import { renderPage, type SiteConfig } from "../layout.ts";
 
-export function buildSupportPage(): string {
+export function buildSupportPage(config: SiteConfig = {}): string {
   return renderPage({
     path: "support/index.html",
     navKey: "support",
     title: "Support and Security | Normal",
     description: "How to get help with Normal and the Normal Browser extension, and how to report a security issue.",
     canonicalPath: "/support",
+    config,
     bodyHtml: `
 <section aria-label="Support">
   <div class="eyebrow">
