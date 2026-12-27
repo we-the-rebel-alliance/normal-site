@@ -82,7 +82,7 @@ mkdir -p unpacked && tar -xzf normal-browser-unpacked-0.1.2.tar.gz -C unpacked`;
   <div class="sec-kicker">Transparency</div>
   <h2>Permissions at a glance</h2>
   <p>
-    Every permission requested in <code>manifest.json</code> is enforced against the checked-in permission contract. Read the full <a href="/privacy/browser">Normal Browser Privacy Policy</a> for the complete Chrome Web Store disclosure.
+    Every permission requested in <code>manifest.json</code> is enforced against the checked-in permission contract. Read the <a href="/privacy/browser">Normal Browser Privacy Policy</a> for the permission disclosure.
   </p>
   <div class="table-wrap">
     <table>

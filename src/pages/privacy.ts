@@ -40,7 +40,7 @@ export function buildPrivacyPage(): string {
 
   <h2>4. End-to-end encrypted messaging</h2>
   <p>
-    Direct messages, group threads and files in Normal Messaging are encrypted on your device. The relay forwards them without being able to read the text. It does see names and addresses in the directory, who writes to whom and when, who is present, and how large a file is. This encryption has not been reviewed by anybody outside Normal yet, so please do not rely on it for secrets.
+    Direct messages, group threads and files in Normal Messaging are encrypted on your device. The relay forwards them without being able to read the messages or files. It does see names and email addresses in the directory, who writes to whom and when, who is present, and how large a file is. This encryption has not been reviewed by anybody outside Normal yet, so please do not rely on it for secrets.
   </p>
 
   <h2>5. Connected third-party tools</h2>
