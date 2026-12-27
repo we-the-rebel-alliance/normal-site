@@ -12,14 +12,12 @@ const NAV_ITEMS: ReadonlyArray<{
   readonly num: string;
   readonly label: string;
   readonly href: string;
-  readonly external?: boolean;
 }> = [
   { key: "home", num: "01", label: "Normal", href: "/" },
   { key: "download", num: "02", label: "Download", href: "/download" },
   { key: "browser", num: "03", label: "Browser", href: "/browser" },
   { key: "selfhost", num: "04", label: "Self-host", href: "/self-host" },
   { key: "support", num: "05", label: "Support", href: "/support" },
-  { key: "console", num: "06", label: "Console", href: "https://console.itsnormal.ai/", external: true },
 ];
 
 export function escapeHtml(raw: string): string {
@@ -43,9 +41,7 @@ export function renderCodeBox(id: string, label: string, code: string): string {
 function renderNavList(activeKey: string): string {
   const items = NAV_ITEMS.map((item) => {
     const current = item.key === activeKey ? ' aria-current="page"' : "";
-    const target = item.external ? ' target="_blank" rel="noopener"' : "";
-    const extMark = item.external ? '<span class="ext-mark" aria-hidden="true">&#8599;</span>' : "";
-    return `<li><a href="${item.href}"${current}${target}><span class="nav-idx" aria-hidden="true">[${item.num}]</span><span>${item.label}</span>${extMark}</a></li>`;
+    return `<li><a href="${item.href}"${current}><span class="nav-idx" aria-hidden="true">[${item.num}]</span><span>${item.label}</span></a></li>`;
   }).join("\n            ");
   return `<ul>\n            ${items}\n          </ul>`;
 }
@@ -60,12 +56,9 @@ export function renderPage(meta: PageMeta): string {
 
   FOR PEOPLE
   - Home             /
-  - App              https://app.itsnormal.ai/
   - Download         /download
   - Normal Browser   /browser
-  - Console          https://console.itsnormal.ai/
   - Self-host        /self-host
-  - Status           https://status.itsnormal.ai/
   - Support          /support
   - Privacy          /privacy
   - Browser Privacy  /privacy/browser
@@ -111,7 +104,6 @@ export function renderPage(meta: PageMeta): string {
       <span>normal</span>
     </a>
     <div class="topbar-right">
-      <a class="btn btn-primary" href="https://app.itsnormal.ai/" style="height:32px;padding:0 12px;font-size:12.5px;">Open Normal</a>
       <button type="button" class="menu-btn" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" aria-label="Toggle navigation">
         <span></span>
         <span></span>
@@ -128,10 +120,6 @@ export function renderPage(meta: PageMeta): string {
         <span>Theme</span>
         <span data-theme-label>System</span>
       </button>
-      <a class="status-link" href="https://status.itsnormal.ai/" target="_blank" rel="noopener">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span>System status</span>
-      </a>
     </div>
   </div>
 
@@ -149,10 +137,6 @@ export function renderPage(meta: PageMeta): string {
           <span>Theme</span>
           <span data-theme-label>System</span>
         </button>
-        <a class="status-link" href="https://status.itsnormal.ai/" target="_blank" rel="noopener">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span>System status</span>
-        </a>
       </div>
     </aside>
 
@@ -165,17 +149,14 @@ export function renderPage(meta: PageMeta): string {
             <div class="footer-col">
               <h4>Product</h4>
               <ul>
-                <li><a href="https://app.itsnormal.ai/">Normal Web</a></li>
-                <li><a href="/download">Desktop and Downloads</a></li>
+                <li><a href="/download">Download</a></li>
                 <li><a href="/browser">Normal Browser Extension</a></li>
-                <li><a href="https://console.itsnormal.ai/">Console</a></li>
               </ul>
             </div>
             <div class="footer-col">
               <h4>Resources</h4>
               <ul>
                 <li><a href="/self-host">Self-host</a></li>
-                <li><a href="https://status.itsnormal.ai/">System Status</a></li>
                 <li><a href="/support">Support and Security</a></li>
                 <li><a href="/llms.txt">llms.txt</a></li>
                 <!-- product-guides-link -->
@@ -193,7 +174,7 @@ export function renderPage(meta: PageMeta): string {
           </div>
           <div class="footer-bottom">
             <span>&copy; 2026 Normal. All rights reserved.</span>
-            <span><a href="/index.md">View as Markdown</a> &middot; <a href="mailto:support@itsnormal.ai">support@itsnormal.ai</a></span>
+            <span><a href="/index.md">View as Markdown</a> &middot; <a href="/support">Support</a></span>
           </div>
         </footer>
       </div>

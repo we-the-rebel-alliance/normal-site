@@ -97,7 +97,6 @@ describe("normal-site build and release checks", () => {
   test("documents self-host status honestly and links it from home, download, support, sitemap, llms.txt and index.md", () => {
     const selfHost = readFileSync(path.join(outDir, "self-host/index.html"), "utf8");
     for (const term of [
-      "Normal Cloud is available today",
       "in development",
       "no public release",
       "Baseline profile",
@@ -150,6 +149,17 @@ describe("normal-site build and release checks", () => {
     }
   });
 
+  test("sends nobody to an address that does not work and promises no app that does not exist", () => {
+    const forbidden =
+      /(?:app|console|status|docs|releases)\.itsnormal\.ai|@itsnormal\.ai|available today|Normal (?:Desktop|Cloud|Web|Console)\b/u;
+    const files = listFiles(outDir).filter((file) => !file.startsWith("assets/") || file.endsWith("site.js"));
+    expect(files.length).toBeGreaterThan(ROUTES.length);
+    for (const file of files) {
+      const text = readFileSync(path.join(outDir, file), "utf8");
+      expect({ file, forbidden: text.match(forbidden)?.[0] ?? null }).toEqual({ file, forbidden: null });
+    }
+  });
+
   test("base public build writes no products or guide assets", () => {
     const files = listFiles(outDir);
     expect(files.filter((file) => file.startsWith("products/") || file.startsWith("assets/guides/"))).toEqual([]);
@@ -199,7 +209,6 @@ describe("normal-site build and release checks", () => {
       "&lt;all_urls&gt;",
       "127.0.0.1:19991",
       "Limited Use",
-      "support@itsnormal.ai",
     ]) {
       expect(html).toContain(term);
     }

@@ -15,11 +15,10 @@ export function buildNotFoundPage(): string {
   </div>
   <h1>This page does not exist.</h1>
   <p class="lead">
-    The link may have moved or the path may be typed incorrectly. Return to the homepage or jump directly to Normal Web, Downloads, or Normal Browser.
+    The link may have moved or the path may be typed incorrectly. Go back to the first page, or read about the Normal Browser extension.
   </p>
   <div class="actions">
     <a class="btn btn-primary" href="/">Return Home</a>
-    <a class="btn" href="https://app.itsnormal.ai/">Open Normal</a>
     <a class="btn" href="/browser">Normal Browser</a>
   </div>
 </section>

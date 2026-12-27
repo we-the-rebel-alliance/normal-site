@@ -5,7 +5,7 @@ export function buildTermsPage(): string {
     path: "terms/index.html",
     navKey: "legal",
     title: "Terms of Service | Normal",
-    description: "Terms of Service governing access to Normal Web, Normal Desktop, Normal Console, and Normal Browser.",
+    description: "Terms of Service governing the use of Normal and the Normal Browser extension.",
     canonicalPath: "/terms",
     bodyHtml: `
 <article class="prose" aria-label="Terms of Service">
@@ -14,7 +14,7 @@ export function buildTermsPage(): string {
     <span>Normal Terms of Service</span>
   </div>
   <h1>Terms of Service</h1>
-  <p class="meta-line">Effective date: 18 December 2026 &middot; Contact: support@itsnormal.ai</p>
+  <p class="meta-line">Changed on 27 December 2026 &middot; Contact: <a href="/support">Support</a></p>
 
   <p>
     These Terms of Service govern your use of Normal software and cloud services provided at <code>itsnormal.ai</code> and its subdomains. By accessing or using Normal, you agree to these terms.
@@ -42,7 +42,7 @@ export function buildTermsPage(): string {
 
   <h2>5. Service availability and changes</h2>
   <p>
-    Normal Cloud is provided on an "as is" and "as available" basis while features evolve. Planned maintenance and live service health are published at <a href="https://status.itsnormal.ai/">status.itsnormal.ai</a>.
+    Normal is provided on an "as is" and "as available" basis while features evolve.
   </p>
 
   <h2>6. Limitation of liability</h2>
@@ -57,7 +57,7 @@ export function buildTermsPage(): string {
 
   <h2>8. Contact</h2>
   <p>
-    Questions regarding these terms may be sent to <a href="mailto:support@itsnormal.ai">support@itsnormal.ai</a>.
+    For questions about these terms, see <a href="/support">Support</a>.
   </p>
 </article>
 `,

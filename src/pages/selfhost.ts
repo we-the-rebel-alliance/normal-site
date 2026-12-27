@@ -6,7 +6,7 @@ export function buildSelfHostPage(): string {
     navKey: "selfhost",
     title: "Self-host | Normal",
     description:
-      "Normal Cloud is available today. The self-host composition is in development with no public release yet.",
+      "The self-host composition of Normal is in development with no public release yet.",
     canonicalPath: "/self-host",
     bodyHtml: `
 <section aria-label="Self-host status">
@@ -16,11 +16,10 @@ export function buildSelfHostPage(): string {
   </div>
   <h1>Self-host is in development</h1>
   <p class="lead">
-    Normal Cloud is available today. The self-host composition is in development and has no public release yet. There is no download, image tag, support commitment or production readiness claim at this time.
+    The self-host composition is in development and has no public release yet. There is no download, image tag, support commitment or production readiness claim at this time.
   </p>
   <div class="actions">
-    <a class="btn btn-primary" href="https://app.itsnormal.ai/">Open Normal Cloud</a>
-    <a class="btn" href="/support">Support</a>
+    <a class="btn btn-primary" href="/support">Support</a>
   </div>
   <div class="callout">
     <strong>No public release yet:</strong> This page describes the intended design for operators. Availability may change before a public release.

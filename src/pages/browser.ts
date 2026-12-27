@@ -59,12 +59,12 @@ mkdir -p unpacked && tar -xzf normal-browser-unpacked-0.1.2.tar.gz -C unpacked`;
 
 <section class="sec" id="install" aria-label="Installation">
   <div class="sec-kicker">Install</div>
-  <h2>Chrome Web Store and unpacked setup</h2>
+  <h2>Install the unpacked extension</h2>
   <div class="callout">
-    <strong>Hosted staging browser:</strong> Inside Normal Web on Normal Cloud, Normal Browser is already pre-installed in your isolated cloud browser. No local installation is needed unless you want to lend your own local Chrome tabs through Normal Desktop.
+    <strong>You need a relay:</strong> the extension works together with a relay on your own computer. Without one it does nothing.
   </div>
   <p>
-    <strong>Chrome Web Store:</strong> The signed <strong>Normal Browser</strong> listing is packaged for Chrome Web Store distribution (unlisted preview for early testers, then public).
+    <strong>Chrome Web Store:</strong> there is no listing yet. Use the download below.
   </p>
   <p>
     <strong>Load unpacked today (Chrome, Brave, Edge, Arc 125+):</strong> Download the verified unpacked release archive and load it in Developer Mode. Its manifest carries the pinned Normal public key, so Chromium assigns the allowlisted extension ID <code>nlcijaokigjjfdofpodlpjfbkhhdkelm</code> automatically.
@@ -74,7 +74,7 @@ mkdir -p unpacked && tar -xzf normal-browser-unpacked-0.1.2.tar.gz -C unpacked`;
     <li>Open <code>chrome://extensions</code> in Chrome, Brave, Edge, or Arc.</li>
     <li>Enable <strong>Developer mode</strong> in the top-right corner.</li>
     <li>Click <strong>Load unpacked</strong> and select the <code>normal-browser/unpacked</code> folder.</li>
-    <li>Pin <strong>Normal Browser</strong> to your toolbar and pair it with Normal Desktop on port <code>19991</code>.</li>
+    <li>Pin <strong>Normal Browser</strong> to your toolbar and pair it with your local relay on port <code>19991</code>.</li>
   </ol>
 </section>
 
