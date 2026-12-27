@@ -15,7 +15,7 @@ export function buildPrivacyBrowserPage(): string {
     <span>Normal Browser Extension (MV3)</span>
   </div>
   <h1>Normal Browser Privacy Policy</h1>
-  <p class="meta-line">Effective date: 18 December 2026 &middot; Publisher: Normal (itsnormal.ai) &middot; Contact: support@itsnormal.ai</p>
+  <p class="meta-line">Changed on 27 December 2026 &middot; Publisher: Normal (itsnormal.ai) &middot; Contact: <a href="/support">Support</a></p>
 
   <p>
     <strong>Normal Browser</strong> is a Chromium Manifest V3 extension that lets your paired AI agent inspect and drive browser tabs strictly at your direction, and hand control back to you whenever a sign-in, passkey, two-factor prompt, CAPTCHA, or payment is needed.
@@ -46,7 +46,7 @@ export function buildPrivacyBrowserPage(): string {
     <li><strong>Explicit per-tab consent:</strong> Ordinary tabs remain completely invisible to agents unless you click the Normal toolbar icon on that tab. Clicking the icon again detaches the debugger immediately.</li>
     <li><strong>Fail-closed CDP deny-list:</strong> Cookie reads, storage extraction, <code>Fetch.*</code> interception, <code>Browser.*</code> commands, and cross-target <code>Target.*</code> attachment are blocked at the extension boundary.</li>
     <li><strong>Cross-origin and header redaction:</strong> Cross-origin child frames detach automatically, and <code>Cookie</code> and <code>Authorization</code> headers are redacted from network events.</li>
-    <li><strong>No remote code:</strong> All JavaScript and CSS runs from the signed extension package. No remote code is fetched or executed.</li>
+    <li><strong>No remote code:</strong> All JavaScript and CSS runs from the extension package. No remote code is fetched or executed.</li>
   </ul>
 
   <h2>5. Permissions disclosure</h2>
@@ -84,7 +84,7 @@ export function buildPrivacyBrowserPage(): string {
 
   <h2>8. Contact</h2>
   <p>
-    For the platform-wide policy across Normal Web and Normal Cloud, see the <a href="/privacy">Normal Privacy Policy</a>. For questions, privacy requests, or security reports, email <a href="mailto:support@itsnormal.ai">support@itsnormal.ai</a> or visit <a href="/support">itsnormal.ai/support</a>.
+    For the policy of Normal itself, see the <a href="/privacy">Normal Privacy Policy</a>. For questions, privacy requests, or security reports, see <a href="/support">itsnormal.ai/support</a>.
   </p>
 </article>
 `,

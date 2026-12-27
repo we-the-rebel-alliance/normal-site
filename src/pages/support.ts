@@ -5,7 +5,7 @@ export function buildSupportPage(): string {
     path: "support/index.html",
     navKey: "support",
     title: "Support and Security | Normal",
-    description: "Get help with Normal Web, Normal Desktop, Normal Console, and the Normal Browser Chrome extension, or report a security issue.",
+    description: "How to get help with Normal and the Normal Browser extension, and how to report a security issue.",
     canonicalPath: "/support",
     bodyHtml: `
 <section aria-label="Support">
@@ -15,13 +15,12 @@ export function buildSupportPage(): string {
   </div>
   <h1>Support</h1>
   <p class="lead">
-    Reach the Normal engineering team directly, check live platform status, or review setup notes for Normal Web, Desktop, and the Normal Browser extension.
+    Normal is open by invitation. If something does not work, write to the person who invited you.
   </p>
-  <div class="actions">
-    <a class="btn btn-primary" href="mailto:support@itsnormal.ai">Email support@itsnormal.ai</a>
-    <a class="btn" href="https://status.itsnormal.ai/" target="_blank" rel="noopener">System Status &#8599;</a>
-    <a class="btn" href="/self-host">Self-host status</a>
+  <div class="callout">
+    <strong>Email:</strong> our addresses at itsnormal.ai do not receive messages yet. This page will name one as soon as it works.
   </div>
+  <p>Say what you did, what you saw and when. If the page shows a short number, send it too. Never send a password or a key.</p>
 </section>
 
 <section class="sec" aria-label="Common questions">
@@ -30,7 +29,7 @@ export function buildSupportPage(): string {
   <ul class="spec-list">
     <li>
       <span class="spec-key">Normal Browser not pairing</span>
-      <span class="spec-val">Confirm Normal Desktop or your local relay is listening on <code>127.0.0.1:19991</code>, open the Normal Browser settings page, and check that the extension ID matches the allowlisted origin.</span>
+      <span class="spec-val">Confirm that your local relay is listening on <code>127.0.0.1:19991</code>, open the Normal Browser settings page, and check that the extension ID matches the allowlisted origin.</span>
     </li>
     <li>
       <span class="spec-key">Revoking a shared tab</span>
@@ -38,15 +37,15 @@ export function buildSupportPage(): string {
     </li>
     <li>
       <span class="spec-key">Privacy and data deletion</span>
-      <span class="spec-val">Review the <a href="/privacy">Privacy Policy</a> and <a href="/privacy/browser">Browser Extension Privacy Policy</a>, or email <a href="mailto:support@itsnormal.ai">support@itsnormal.ai</a> to request account export or deletion.</span>
+      <span class="spec-val">Read the <a href="/privacy">Privacy Policy</a> and the <a href="/privacy/browser">Browser Extension Privacy Policy</a>. To have your account deleted, ask the person who invited you.</span>
     </li>
     <li>
       <span class="spec-key">Self-host status</span>
-      <span class="spec-val">Normal Cloud is available today. The self-host composition is in development with no public release yet. Read the <a href="/self-host">self-host status page</a> for the planned profiles and operator responsibilities.</span>
+      <span class="spec-val">The self-host composition is in development with no public release yet. Read the <a href="/self-host">self-host status page</a> for the planned profiles and operator responsibilities.</span>
     </li>
     <li>
       <span class="spec-key">Security disclosure</span>
-      <span class="spec-val">Report vulnerabilities privately to <a href="mailto:security@itsnormal.ai">security@itsnormal.ai</a>. Our canonical disclosure metadata is published at <a href="/.well-known/security.txt">/.well-known/security.txt</a>.</span>
+      <span class="spec-val">Tell the person who invited you, and give no details in public. There is no public address for reports yet.</span>
     </li>
   </ul>
 </section>

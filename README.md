@@ -4,8 +4,8 @@ The public website for Normal at [itsnormal.ai](https://itsnormal.ai).
 
 ## Pages
 
-- `/` : Normal product overview and quick links
-- `/download` : Normal Web, Desktop, Console, and checksum verification
+- `/` : What Normal is and what works today
+- `/download` : What can be downloaded today
 - `/browser` : Normal Browser Chromium MV3 extension guide and installation
 - `/self-host` : Self-host status, profiles and operator responsibilities (in development, no public release yet)
 - `/privacy/browser` : Normal Browser extension privacy policy and Chrome Web Store permission disclosures

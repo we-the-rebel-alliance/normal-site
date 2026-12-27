@@ -47,18 +47,6 @@
     });
   }
 
-  if (window.location.hostname === "staging.itsnormal.ai") {
-    document.querySelectorAll('a[href^="https://"]').forEach((link) => {
-      const href = link.getAttribute("href");
-      if (!href) return;
-      const updated = href.replace(
-        /^https:\/\/(app|console|status|releases)\.itsnormal\.ai(\/|$)/u,
-        "https://$1.staging.itsnormal.ai$2",
-      );
-      if (updated !== href) link.setAttribute("href", updated);
-    });
-  }
-
   document.querySelectorAll("[data-copy-target]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-copy-target");
