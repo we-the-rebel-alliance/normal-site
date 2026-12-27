@@ -69,7 +69,7 @@
   const inviteForm = document.querySelector("[data-invite-form]");
   const inviteResult = document.querySelector("[data-invite-result]");
   if (inviteForm && inviteResult) {
-    const input = inviteForm.querySelector('input[name="code"]');
+    const input = inviteForm.querySelector("[data-invite-input]");
     const rawBase = inviteForm.getAttribute("data-app-url") || "";
 
     const safeBase = (value) => {

@@ -138,7 +138,6 @@ describe("normal-site build and release checks", () => {
       "$20 / mo",
       "$6 / mo",
       "$60 / mo",
-      "$20 / mo",
       "$200 / mo",
       "$75 / mo",
       "$25 / seat / mo",
@@ -171,12 +170,14 @@ describe("normal-site build and release checks", () => {
       "#code=",
       "never sent by this site",
       "no open sign-up",
+      "<noscript>",
     ]) {
       expect({ term, present: join.toLowerCase().includes(term.toLowerCase()) }).toEqual({
         term,
         present: true,
       });
     }
+    expect(join).not.toMatch(/<input[^>]+name=/iu);
   });
 
   test("supports a configurable Sign in address and rejects unsafe values", () => {

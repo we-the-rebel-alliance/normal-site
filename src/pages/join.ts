@@ -41,12 +41,17 @@ export function buildJoinPage(config: SiteConfig = {}): string {
   <form class="invite-form" data-invite-form${appUrlAttr} action="#invite-result">
     <label for="invite-code">Invitation code</label>
     <div class="invite-row">
-      <input id="invite-code" name="code" type="text" autocomplete="off" spellcheck="false" placeholder="Paste your code">
+      <input id="invite-code" data-invite-input type="text" autocomplete="off" spellcheck="false" placeholder="Paste your code">
       <button type="submit" class="btn btn-primary">Prepare link</button>
     </div>
     <p class="form-hint">
       This page is static. Your code stays inside your browser fragment (<code>#code=</code>) and is never sent by this site.
     </p>
+    <noscript>
+      <p class="form-hint">
+        JavaScript is off, so this form will not prepare a link automatically. Add <code>#code=</code> followed by your code to the app address from your invitation message.
+      </p>
+    </noscript>
     <div class="callout" id="invite-result" data-invite-result hidden></div>
   </form>
 </section>
