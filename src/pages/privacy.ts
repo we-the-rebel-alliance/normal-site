@@ -35,12 +35,12 @@ export function buildPrivacyPage(): string {
 
   <h2>3. Voice and speech processing</h2>
   <p>
-    Speech is turned into text, and text into speech, by an outside provider. While Normal is in development, that provider works in the United States and may keep records for up to 30 days. Do not speak about anything confidential.
+    Speech is turned into text, and text into speech, by an outside provider. While Normal is in development, that provider works in the United States and may keep records for up to 30 days. The speech service includes voice recognition; shared or labelled voices are not authorised for people outside our organisation until our privacy assessment has been reviewed. Do not speak about anything confidential.
   </p>
 
   <h2>4. End-to-end encrypted messaging</h2>
   <p>
-    Direct messages, group threads and files in Normal Messaging are encrypted on your device. The relay forwards them without being able to read the messages or files. It does see names and email addresses in the directory, who writes to whom and when, who is present, and how large a file is. This encryption has not been reviewed by anybody outside Normal yet, so please do not rely on it for secrets.
+    Direct messages, group threads and files in Normal Messaging are encrypted on your device. The relay forwards them without being able to read the messages or files. It does see names and email addresses in the directory, group membership, settings and device keys, who writes to whom and when, who is present, and how large a file is. This encryption has not been reviewed by anybody outside Normal yet, so please do not rely on it for secrets.
   </p>
 
   <h2>5. Connected third-party tools</h2>

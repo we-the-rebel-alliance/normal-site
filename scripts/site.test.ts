@@ -150,11 +150,60 @@ describe("normal-site build and release checks", () => {
   });
 
   test("sends nobody to an address that does not work and promises no app that does not exist", () => {
-    const forbidden = /[\w-]+\.itsnormal\.ai|@itsnormal\.ai|mailto:|available today|\bnormal (?:desktop|cloud|web|console)\b/iu;
-    const readable = (text: string) =>
-      text.replace(/&#64;|%40/gu, "@").replace(/&#46;|%2e/giu, ".").replace(/&nbsp;|&#160;|\s+/gu, " ");
-    for (const old of ["https://APP.itsnormal.ai/", "mailto:team&#64;example.com", "Normal&nbsp;Desktop", "x%40itsnormal.ai"]) {
-      expect(readable(old)).toMatch(forbidden);
+    const forbidden =
+      /[\w-]+\.itsnormal\.ai|@itsnormal\.ai|mailto\s*:|available[-\s]+today|\bnormal[-\s]+(?:desktop|cloud|web|console)\b|\beu[-\s]+resident\b|\bzero[-\s]+retention\b|\bhuddles\b|\b38[-\s]+curated\b|\bopen[-\s]+normal\b/iu;
+    const named: Record<string, string> = {
+      "&commat;": "@",
+      "&period;": ".",
+      "&colon;": ":",
+      "&nbsp;": " ",
+      "&ensp;": " ",
+      "&emsp;": " ",
+      "&thinsp;": " ",
+    };
+    const readable = (raw: string) => {
+      let text = raw;
+      for (let i = 0; i < 3; i += 1) {
+        text = text
+          .replace(/&#x([0-9a-f]+);/giu, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+          .replace(/&#0*([0-9]+);/gu, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+          .replace(/&(?:commat|period|colon|nbsp|ensp|emsp|thinsp);/giu, (m) => named[m.toLowerCase()] ?? m)
+          .replace(/%([0-9a-f]{2})/giu, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+      }
+      return text
+        .replace(/[\u200B-\u200D\uFEFF\u00AD]/gu, "")
+        .replace(/<\/?(?:span|b|strong|i|em|a|code|small|u)[^>]*>/giu, "")
+        .replace(/<[^>]+>/gu, " ")
+        .replace(/\s+/gu, " ");
+    };
+    const samples = [
+      "https://APP.itsnormal.ai/",
+      "support&#x40;itsnormal.ai",
+      "support&commat;itsnormal.ai",
+      "support&#064;itsnormal.ai",
+      "app&#x2e;itsnormal.ai",
+      "app&period;itsnormal.ai",
+      "<span>app</span>.itsnormal.ai",
+      "mailto&#58;support&#64;example.com",
+      "%6d%61%69%6c%74%6f%3asupport%2540example.com",
+      "&#109;ailto:a@b.com",
+      "&#x6d;ailto:a@b.com",
+      "mail\u200bto:a@b.com",
+      "mailto :a@b.com",
+      "Normal&#x20;Cloud",
+      "Normal&ensp;Web",
+      "Normal&nbsp;Desktop",
+      "Normal-Desktop",
+      "<b>Normal</b> Desktop",
+      "available-today",
+      "EU-resident",
+      "zero-retention",
+      "huddles",
+      "38 curated",
+      "Open Normal",
+    ];
+    for (const old of samples) {
+      expect({ sample: old, matched: forbidden.test(readable(old)) }).toEqual({ sample: old, matched: true });
     }
     const files = listFiles(outDir).filter((file) => !/\.(?:woff2|png)$/u.test(file));
     expect(files.length).toBeGreaterThan(ROUTES.length);
