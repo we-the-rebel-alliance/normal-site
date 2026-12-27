@@ -122,7 +122,7 @@ ${rows}
     </table>
   </div>
   <p class="note-muted">
-    Every plan includes Norm (DeepSeek V4.1 Flash). Team plans require a minimum of 3 seats and pool the monthly allowance across the team.
+    Every plan includes Norm. Team plans require a minimum of 3 seats and pool the monthly allowance across the team.
   </p>
 </section>
 

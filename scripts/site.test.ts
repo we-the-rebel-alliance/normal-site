@@ -147,7 +147,7 @@ describe("normal-site build and release checks", () => {
       "160 h / mo awake",
       "250 h / mo awake",
       "120 h / seat / mo awake",
-      "DeepSeek V4.1 Flash",
+      "Every plan includes Norm.",
       "Voice",
       "Counts against allowance",
       "No checkout fee",
@@ -160,6 +160,7 @@ describe("normal-site build and release checks", () => {
     expect(prices).not.toContain("$30 / mo");
     expect(prices).not.toContain("$150 / mo");
     expect(prices).not.toContain("$600 / mo");
+    expect(prices).not.toMatch(/deepseek/iu);
   });
 
   test("documents invitation-code entry without email allowlists or open sign-up", () => {
