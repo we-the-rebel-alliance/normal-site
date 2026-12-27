@@ -1,13 +1,14 @@
-import { renderPage } from "../layout.ts";
+import { renderPage, type SiteConfig } from "../layout.ts";
 
-export function buildPrivacyBrowserPage(): string {
+export function buildPrivacyBrowserPage(config: SiteConfig = {}): string {
   return renderPage({
     path: "privacy/browser/index.html",
     navKey: "legal",
     title: "Normal Browser Privacy Policy | Normal",
     description:
-      "Privacy policy and Chrome Web Store permission disclosures for the Normal Browser Chromium Manifest V3 extension.",
+      "Privacy policy and permission disclosures for the Normal Browser Chromium Manifest V3 extension.",
     canonicalPath: "/privacy/browser",
+    config,
     bodyHtml: `
 <article class="prose" aria-label="Normal Browser Privacy Policy">
   <div class="eyebrow">

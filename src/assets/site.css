@@ -224,7 +224,6 @@ button:focus-visible {
   width: 22px;
   height: 22px;
   flex: none;
-  border-radius: 6px;
   display: block;
 }
 
@@ -445,6 +444,134 @@ p {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
+}
+
+.btn-rail {
+  width: 100%;
+  justify-content: center;
+  height: 34px;
+  font-size: 13px;
+}
+
+.btn-top {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+/* Hero with theme-aware Norm mark (works without JavaScript) */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 28px;
+  align-items: center;
+}
+
+.hero-norm {
+  margin: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.norm-img {
+  width: 220px;
+  height: 220px;
+  display: block;
+  object-fit: contain;
+}
+
+.norm-light {
+  display: none;
+}
+
+:root[data-theme="light"] .norm-dark {
+  display: none;
+}
+
+:root[data-theme="light"] .norm-light {
+  display: block;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .norm-dark {
+    display: none;
+  }
+
+  :root[data-theme="system"] .norm-light {
+    display: block;
+  }
+}
+
+.note-muted {
+  color: var(--muted);
+  font-size: 13.5px;
+  margin-top: -6px;
+}
+
+td.nowrap {
+  white-space: nowrap;
+}
+
+.cell-note {
+  display: block;
+  font-size: 11.5px;
+  color: var(--dim);
+  margin-top: 2px;
+}
+
+/* Invitation code form */
+.invite-form {
+  margin-top: 18px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.invite-form label {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+  margin-bottom: 8px;
+}
+
+.invite-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.invite-row input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line-med);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--ink-hi);
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+}
+
+.invite-row input:focus-visible {
+  outline: 2px solid var(--orb-accent);
+  outline-offset: 1px;
+}
+
+.form-hint {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.invite-form .callout {
+  margin: 14px 0 0;
+  overflow-wrap: anywhere;
 }
 
 /* Surface cards */
@@ -804,6 +931,26 @@ tr:last-child td {
 
   .grid-4 {
     grid-template-columns: 1fr;
+  }
+
+  .hero {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+
+  .hero-norm {
+    order: -1;
+    justify-content: flex-start;
+  }
+
+  .norm-img {
+    width: 148px;
+    height: 148px;
+  }
+
+  .invite-row {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .spec-list li {

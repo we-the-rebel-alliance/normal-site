@@ -1,12 +1,13 @@
-import { renderPage } from "../layout.ts";
+import { renderPage, type SiteConfig } from "../layout.ts";
 
-export function buildNotFoundPage(): string {
+export function buildNotFoundPage(config: SiteConfig = {}): string {
   return renderPage({
     path: "404.html",
     navKey: "none",
     title: "Page Not Found | Normal",
     description: "The requested page could not be found on itsnormal.ai.",
     canonicalPath: "/",
+    config,
     bodyHtml: `
 <section aria-label="Not found">
   <div class="eyebrow">

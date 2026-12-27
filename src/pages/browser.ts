@@ -1,6 +1,6 @@
-import { renderCodeBox, renderPage } from "../layout.ts";
+import { renderCodeBox, renderPage, type SiteConfig } from "../layout.ts";
 
-export function buildBrowserPage(): string {
+export function buildBrowserPage(config: SiteConfig = {}): string {
   const unpackedCmd = `mkdir -p normal-browser && cd normal-browser
 curl -fsSLO https://github.com/we-the-rebel-alliance/browser-extension/releases/latest/download/normal-browser-unpacked-0.1.2.tar.gz
 curl -fsSLO https://github.com/we-the-rebel-alliance/browser-extension/releases/latest/download/SHA256SUMS
@@ -13,6 +13,7 @@ mkdir -p unpacked && tar -xzf normal-browser-unpacked-0.1.2.tar.gz -C unpacked`;
     title: "Normal Browser Extension | Normal",
     description: "Install the Normal Browser Chromium MV3 extension so your Normal agent can use tabs you lend it and hand logins back cleanly.",
     canonicalPath: "/browser",
+    config,
     bodyHtml: `
 <section aria-label="Normal Browser extension">
   <div class="eyebrow">

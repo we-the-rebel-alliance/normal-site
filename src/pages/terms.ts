@@ -1,12 +1,13 @@
-import { renderPage } from "../layout.ts";
+import { renderPage, type SiteConfig } from "../layout.ts";
 
-export function buildTermsPage(): string {
+export function buildTermsPage(config: SiteConfig = {}): string {
   return renderPage({
     path: "terms/index.html",
     navKey: "legal",
     title: "Terms of Service | Normal",
     description: "Terms of Service governing the use of Normal and the Normal Browser extension.",
     canonicalPath: "/terms",
+    config,
     bodyHtml: `
 <article class="prose" aria-label="Terms of Service">
   <div class="eyebrow">

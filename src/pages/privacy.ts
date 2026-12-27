@@ -1,12 +1,13 @@
-import { renderPage } from "../layout.ts";
+import { renderPage, type SiteConfig } from "../layout.ts";
 
-export function buildPrivacyPage(): string {
+export function buildPrivacyPage(config: SiteConfig = {}): string {
   return renderPage({
     path: "privacy/index.html",
     navKey: "legal",
     title: "Privacy Policy | Normal",
     description: "How Normal handles account data, workspace content, memory, artifacts, voice processing, encrypted messaging, and telemetry.",
     canonicalPath: "/privacy",
+    config,
     bodyHtml: `
 <article class="prose" aria-label="Normal Privacy Policy">
   <div class="eyebrow">
