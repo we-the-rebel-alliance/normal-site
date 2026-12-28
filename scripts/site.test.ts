@@ -57,6 +57,13 @@ describe("normal-site build and release checks", () => {
       "download/index.html",
       "browser/index.html",
       "self-host/index.html",
+      "connect/index.html",
+      "connect/google-workspace/index.html",
+      "connect/slack/index.html",
+      "connect/github/index.html",
+      "connect/affinity/index.html",
+      "connect/databricks/index.html",
+      "connect/docusign/index.html",
       "privacy/index.html",
       "privacy/browser/index.html",
       "terms/index.html",
@@ -249,7 +256,7 @@ describe("normal-site build and release checks", () => {
     }
     for (const file of ["sitemap.xml", "llms.txt", "index.md"]) {
       const text = readFileSync(path.join(outDir, file), "utf8");
-      for (const route of ["/self-host", "/prices", "/join"]) {
+      for (const route of ["/self-host", "/prices", "/join", "/connect"]) {
         expect({ file, route, present: text.includes(route) }).toEqual({
           file,
           route,
@@ -257,6 +264,41 @@ describe("normal-site build and release checks", () => {
         });
       }
     }
+  });
+
+  test("publishes six administrator service guides with at most ten steps each", () => {
+    const connectIndex = readFileSync(path.join(outDir, "connect/index.html"), "utf8");
+    const guides = [
+      "/connect/google-workspace",
+      "/connect/slack",
+      "/connect/github",
+      "/connect/affinity",
+      "/connect/databricks",
+      "/connect/docusign",
+    ];
+    for (const route of guides) {
+      expect({ route, linkedFromIndex: connectIndex.includes(`href="${route}"`) }).toEqual({
+        route,
+        linkedFromIndex: true,
+      });
+      const file = `${route.slice(1)}/index.html`;
+      const html = readFileSync(path.join(outDir, file), "utf8");
+      const olMatch = /<ol class="steps">([\s\S]*?)<\/ol>/u.exec(html);
+      expect({ route, hasSteps: Boolean(olMatch) }).toEqual({ route, hasSteps: true });
+      const steps = olMatch![1]!.match(/<li\b/gu)?.length ?? 0;
+      expect({ route, stepsInRange: steps >= 1 && steps <= 10, steps }).toEqual({
+        route,
+        stepsInRange: true,
+        steps,
+      });
+      expect(html).not.toMatch(/staging\.itsnormal\.ai/iu);
+    }
+
+    const cfgDir = mkdtempSync(path.join(os.tmpdir(), "normal-site-connect-cfg-"));
+    tempDirs.push(cfgDir);
+    buildSite(cfgDir, { appUrl: "https://example.invalid/app/" });
+    const cfgAffinity = readFileSync(path.join(cfgDir, "connect/affinity/index.html"), "utf8");
+    expect(cfgAffinity).toContain("https://example.invalid/app/oauth/client.json");
   });
 
   test("keeps public content free of dead documentation and private deployment claims", () => {
@@ -379,7 +421,9 @@ describe("normal-site build and release checks", () => {
     for (const entry of ROUTES) {
       const html = readFileSync(path.join(outDir, entry.file), "utf8");
       const text = stripVisibleText(html);
-      const proseOnly = stripVisibleText(html.replace(/<code[\s\S]*?<\/code>/giu, " "));
+      const proseOnly = stripVisibleText(
+        html.replace(/<code[\s\S]*?<\/code>/giu, " ").replace(/<kbd[\s\S]*?<\/kbd>/giu, " "),
+      );
       expect({ route: entry.route, hasDash: /[—–]/u.test(text) }).toEqual({ route: entry.route, hasDash: false });
       expect({ route: entry.route, contraction: text.match(contractions)?.[0] ?? null }).toEqual({
         route: entry.route,

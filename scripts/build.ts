@@ -4,6 +4,13 @@ import path from "node:path";
 import { normalizeAppUrl, type SiteConfig } from "../src/layout.ts";
 import { buildMachineFiles } from "../src/machine.ts";
 import { buildBrowserPage } from "../src/pages/browser.ts";
+import { buildConnectPage } from "../src/pages/connect.ts";
+import { buildConnectAffinityPage } from "../src/pages/connect_affinity.ts";
+import { buildConnectDatabricksPage } from "../src/pages/connect_databricks.ts";
+import { buildConnectDocusignPage } from "../src/pages/connect_docusign.ts";
+import { buildConnectGitHubPage } from "../src/pages/connect_github.ts";
+import { buildConnectGooglePage } from "../src/pages/connect_google.ts";
+import { buildConnectSlackPage } from "../src/pages/connect_slack.ts";
 import { buildDownloadPage } from "../src/pages/download.ts";
 import { buildHomePage } from "../src/pages/home.ts";
 import { buildJoinPage } from "../src/pages/join.ts";
@@ -30,6 +37,13 @@ export const ROUTES: readonly BuiltRoute[] = [
   { route: "/download", file: "download/index.html", render: buildDownloadPage },
   { route: "/browser", file: "browser/index.html", render: buildBrowserPage },
   { route: "/self-host", file: "self-host/index.html", render: buildSelfHostPage },
+  { route: "/connect", file: "connect/index.html", render: buildConnectPage },
+  { route: "/connect/google-workspace", file: "connect/google-workspace/index.html", render: buildConnectGooglePage },
+  { route: "/connect/slack", file: "connect/slack/index.html", render: buildConnectSlackPage },
+  { route: "/connect/github", file: "connect/github/index.html", render: buildConnectGitHubPage },
+  { route: "/connect/affinity", file: "connect/affinity/index.html", render: buildConnectAffinityPage },
+  { route: "/connect/databricks", file: "connect/databricks/index.html", render: buildConnectDatabricksPage },
+  { route: "/connect/docusign", file: "connect/docusign/index.html", render: buildConnectDocusignPage },
   { route: "/privacy", file: "privacy/index.html", render: buildPrivacyPage },
   { route: "/privacy/browser", file: "privacy/browser/index.html", render: buildPrivacyBrowserPage },
   { route: "/terms", file: "terms/index.html", render: buildTermsPage },

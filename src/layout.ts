@@ -4,7 +4,7 @@ export interface SiteConfig {
 
 export interface PageMeta {
   readonly path: string;
-  readonly navKey: "home" | "prices" | "download" | "browser" | "selfhost" | "support" | "join" | "legal" | "none";
+  readonly navKey: "home" | "prices" | "download" | "browser" | "selfhost" | "connect" | "support" | "join" | "legal" | "none";
   readonly title: string;
   readonly description: string;
   readonly canonicalPath: string;
@@ -47,7 +47,8 @@ const NAV_ITEMS: ReadonlyArray<{
   { key: "download", num: "03", label: "Download", href: "/download" },
   { key: "browser", num: "04", label: "Browser", href: "/browser" },
   { key: "selfhost", num: "05", label: "Self-host", href: "/self-host" },
-  { key: "support", num: "06", label: "Support", href: "/support" },
+  { key: "connect", num: "06", label: "Connect", href: "/connect" },
+  { key: "support", num: "07", label: "Support", href: "/support" },
 ];
 
 export function escapeHtml(raw: string): string {
@@ -98,6 +99,7 @@ export function renderPage(meta: PageMeta): string {
   - Download         /download
   - Normal Browser   /browser
   - Self-host        /self-host
+  - Connect services /connect
   - Support          /support
   - Privacy          /privacy
   - Browser Privacy  /privacy/browser
@@ -202,6 +204,7 @@ export function renderPage(meta: PageMeta): string {
               <h4>Resources</h4>
               <ul>
                 <li><a href="/self-host">Self-host</a></li>
+                <li><a href="/connect">Connect services</a></li>
                 <li><a href="/support">Support and Security</a></li>
                 <li><a href="/llms.txt">llms.txt</a></li>
                 <!-- product-guides-link -->

@@ -6,6 +6,13 @@ export function buildMachineFiles(): Record<string, string> {
     "/download",
     "/browser",
     "/self-host",
+    "/connect",
+    "/connect/google-workspace",
+    "/connect/slack",
+    "/connect/github",
+    "/connect/affinity",
+    "/connect/databricks",
+    "/connect/docusign",
     "/privacy",
     "/privacy/browser",
     "/terms",
@@ -36,6 +43,7 @@ ${sitemapUrls}
 - https://itsnormal.ai/download : What can be downloaded today
 - https://itsnormal.ai/browser : Normal Browser Chromium MV3 extension guide
 - https://itsnormal.ai/self-host : Self-host status, profiles and operator responsibilities
+- https://itsnormal.ai/connect : Administrator setup guides for organisation services
 - https://itsnormal.ai/privacy : Normal platform privacy policy
 - https://itsnormal.ai/privacy/browser : Normal Browser extension privacy policy and permission disclosures
 - https://itsnormal.ai/terms : Terms of Service
@@ -54,6 +62,7 @@ Paid checkout is not open yet. The self-host composition is in development with 
 - Downloads: https://itsnormal.ai/download
 - Normal Browser extension: https://itsnormal.ai/browser
 - Self-host status: https://itsnormal.ai/self-host
+- Administrator service guides: https://itsnormal.ai/connect
 - Browser extension privacy policy: https://itsnormal.ai/privacy/browser
 - Privacy policy: https://itsnormal.ai/privacy
 - Terms of service: https://itsnormal.ai/terms
