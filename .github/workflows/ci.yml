@@ -42,6 +42,8 @@ jobs:
           bun --version
       - name: Build and verify site
         run: bun run check
+      - name: Check download links
+        run: bun run check:downloads
 
   actionlint:
     name: actionlint

@@ -2,8 +2,8 @@ import { renderCodeBox, renderPage, type SiteConfig } from "../layout.ts";
 
 export function buildBrowserPage(config: SiteConfig = {}): string {
   const unpackedCmd = `mkdir -p normal-browser && cd normal-browser
-curl -fsSLO https://github.com/we-the-rebel-alliance/browser-extension/releases/latest/download/normal-browser-unpacked-0.1.2.tar.gz
-curl -fsSLO https://github.com/we-the-rebel-alliance/browser-extension/releases/latest/download/SHA256SUMS
+curl -fsSLO https://github.com/we-the-rebel-alliance/browser-extension/releases/download/v0.1.2/normal-browser-unpacked-0.1.2.tar.gz
+curl -fsSLO https://github.com/we-the-rebel-alliance/browser-extension/releases/download/v0.1.2/SHA256SUMS
 sha256sum --ignore-missing --check SHA256SUMS
 mkdir -p unpacked && tar -xzf normal-browser-unpacked-0.1.2.tar.gz -C unpacked`;
 

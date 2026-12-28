@@ -51,6 +51,8 @@ jobs:
           bun --version
       - name: Run site checks
         run: bun run check
+      - name: Check download links
+        run: bun run check:downloads
       - name: Package site release bundle
         run: |
           set -euo pipefail
