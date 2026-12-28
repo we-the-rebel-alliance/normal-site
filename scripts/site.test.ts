@@ -268,6 +268,8 @@ describe("normal-site build and release checks", () => {
 
   test("publishes six administrator service guides with at most ten steps each", () => {
     const connectIndex = readFileSync(path.join(outDir, "connect/index.html"), "utf8");
+    expect(connectIndex).not.toMatch(/staging\.itsnormal\.ai/iu);
+    expect(connectIndex).not.toContain('aria-label="What happens on staging today"');
     const guides = [
       "/connect/google-workspace",
       "/connect/slack",
@@ -294,11 +296,31 @@ describe("normal-site build and release checks", () => {
       expect(html).not.toMatch(/staging\.itsnormal\.ai/iu);
     }
 
+    const slackHtml = readFileSync(path.join(outDir, "connect/slack/index.html"), "utf8");
+    expect(slackHtml).toContain("does not let you turn token rotation off");
+    expect(slackHtml).toContain("12 hours");
+    const githubHtml = readFileSync(path.join(outDir, "connect/github/index.html"), "utf8");
+    expect(githubHtml).toContain("deselect");
+
     const cfgDir = mkdtempSync(path.join(os.tmpdir(), "normal-site-connect-cfg-"));
     tempDirs.push(cfgDir);
-    buildSite(cfgDir, { appUrl: "https://example.invalid/app/" });
+    buildSite(cfgDir, {
+      appUrl: "https://example.invalid/app/",
+      identityUrl: "https://id.example.invalid/",
+    });
     const cfgAffinity = readFileSync(path.join(cfgDir, "connect/affinity/index.html"), "utf8");
     expect(cfgAffinity).toContain("https://example.invalid/app/oauth/client.json");
+    for (const [file, slug] of [
+      ["connect/google-workspace/index.html", "gws"],
+      ["connect/slack/index.html", "slack"],
+      ["connect/github/index.html", "github"],
+      ["connect/docusign/index.html", "docusign"],
+    ]) {
+      const cfgHtml = readFileSync(path.join(cfgDir, file!), "utf8");
+      expect(cfgHtml).toContain(`https://id.example.invalid/v1/connectors/${slug}/callback`);
+      expect(cfgHtml).not.toContain("<your-identity-address>");
+      expect(cfgHtml).not.toContain("&lt;your-identity-address&gt;");
+    }
   });
 
   test("keeps public content free of dead documentation and private deployment claims", () => {

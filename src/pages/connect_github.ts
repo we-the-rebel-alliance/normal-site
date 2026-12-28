@@ -1,6 +1,9 @@
-import { renderPage, type SiteConfig } from "../layout.ts";
+import { escapeHtml, renderPage, type SiteConfig } from "../layout.ts";
 
 export function buildConnectGitHubPage(config: SiteConfig = {}): string {
+  const identityBase = config.identityUrl ?? "https://<your-identity-address>";
+  const callbackUrl = `${identityBase}/v1/connectors/github/callback`;
+
   return renderPage({
     path: "connect/github/index.html",
     navKey: "connect",
@@ -32,18 +35,18 @@ export function buildConnectGitHubPage(config: SiteConfig = {}): string {
 
   <h2>Steps</h2>
   <ol class="steps">
-    <li>On GitHub, click your profile picture in the upper-right corner and click <kbd>Settings</kbd>. (To register under an organisation, switch to that organisation's <kbd>Settings</kbd>.)</li>
+    <li>On GitHub, click your profile picture in the upper-right corner, select <kbd>Your organizations</kbd>, and click <kbd>Settings</kbd> next to your organisation.</li>
     <li>In the left sidebar, click <kbd>Developer settings</kbd>, then click <kbd>OAuth apps</kbd>.</li>
     <li>Click <kbd>New OAuth App</kbd> (or <kbd>Register a new application</kbd> if no apps exist yet).</li>
     <li>Fill in <kbd>Application name</kbd>, <kbd>Homepage URL</kbd>, and optionally <kbd>Application description</kbd>. Use public information only; do not put internal hostnames in these fields.</li>
-    <li>In <kbd>Authorization callback URL</kbd>, enter <code>https://&lt;your-identity-address&gt;/v1/connectors/github/callback</code>. (You can register up to 10 callback URLs with <kbd>Add callback URL</kbd>.)</li>
-    <li>If <kbd>Expire user access tokens</kbd> is shown, note that GitHub documents that new OAuth apps registered from 5 January 2027 only support expiring user tokens. Today, OAuth app tokens without expiry match the non-refreshing Identity preset.</li>
+    <li>In <kbd>Authorization callback URL</kbd>, enter <code>${escapeHtml(callbackUrl)}</code>. (You can register up to 10 callback URLs with <kbd>Add callback URL</kbd>.)</li>
+    <li><strong>Before registering:</strong> if <kbd>Expire user access tokens</kbd> is shown (GitHub enables it by default), <strong>deselect</strong> it while the option remains available. Leaving it checked issues 8-hour access tokens and 6-month refresh tokens, which break Identity's non-refreshing <code>github</code> preset (<code>supportsRefreshToken: false</code>). GitHub documents that new OAuth apps registered from <strong>5 January 2027</strong> only support expiring user tokens.</li>
     <li>Click <kbd>Register application</kbd>. Copy the <kbd>Client ID</kbd>, generate a client secret, and copy the secret straight into your operator console.</li>
-    <li>In your operator console, open <kbd>Identity</kbd> &rarr; <kbd>Organisations</kbd> &rarr; <kbd>Connectors</kbd> &rarr; <kbd>GitHub</kbd>, paste the credentials, keep the preset scopes (<code>repo read:org</code>; add <code>notifications</code> only if you want inbox events), click <kbd>Save Connector</kbd>, and click <kbd>Connect for me</kbd>.</li>
+    <li>In your operator console, open <kbd>Identity</kbd> &rarr; <kbd>Organisations</kbd> &rarr; <kbd>Connectors</kbd> &rarr; <kbd>GitHub</kbd>, paste the credentials, keep the preset scopes (<code>repo read:org</code>; add <code>notifications</code> only if you want inbox events; defaults keep <code>pkceRequired: true</code> and <code>supportsRefreshToken: false</code>), click <kbd>Save Connector</kbd>, and click <kbd>Connect for me</kbd>.</li>
   </ol>
 
   <div class="callout">
-    <strong>Token expiry notice:</strong> if you enable expiring user access tokens, do not assume the non-refreshing OAuth app preset will renew them automatically. Keep secrets out of chat, tickets and git.
+    <strong>5 January 2027 token expiry change:</strong> once GitHub enforces expiring user tokens on new OAuth apps, do not rely on a non-refreshing preset to keep connections alive. Keep secrets out of chat, tickets and git.
   </div>
   <p><a class="btn" href="/connect">Back to all services</a></p>
 </article>

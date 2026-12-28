@@ -53,6 +53,7 @@ export const ROUTES: readonly BuiltRoute[] = [
 
 export interface BuildOptions {
   readonly appUrl?: string;
+  readonly identityUrl?: string;
 }
 
 export function buildSite(
@@ -64,7 +65,11 @@ export function buildSite(
   readonly config: SiteConfig;
 } {
   const appUrl = normalizeAppUrl(options.appUrl);
-  const config: SiteConfig = appUrl ? { appUrl } : {};
+  const identityUrl = normalizeAppUrl(options.identityUrl);
+  const config: SiteConfig = {
+    ...(appUrl ? { appUrl } : {}),
+    ...(identityUrl ? { identityUrl } : {}),
+  };
 
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -96,7 +101,10 @@ if (import.meta.main) {
   const outArg = outIdx >= 0 ? process.argv[outIdx + 1] : undefined;
   const appUrlIdx = process.argv.indexOf("--app-url");
   const appUrlArg = appUrlIdx >= 0 ? process.argv[appUrlIdx + 1] : process.env.NORMAL_APP_URL;
+  const identityUrlIdx = process.argv.indexOf("--identity-url");
+  const identityUrlArg =
+    identityUrlIdx >= 0 ? process.argv[identityUrlIdx + 1] : process.env.NORMAL_IDENTITY_URL;
   const outDir = outArg ? path.resolve(outArg) : path.join(ROOT, "dist");
-  const result = buildSite(outDir, { appUrl: appUrlArg });
+  const result = buildSite(outDir, { appUrl: appUrlArg, identityUrl: identityUrlArg });
   console.log(`built normal-site into ${result.outDir} (${result.files.length} rendered files + assets)`);
 }

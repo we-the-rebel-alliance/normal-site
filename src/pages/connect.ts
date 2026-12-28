@@ -110,7 +110,7 @@ ${cards}
   </div>
 </section>
 
-<section class="sec" aria-label="What happens on staging today">
+<section class="sec" aria-label="What each guide assumes">
   <div class="sec-kicker">Current status</div>
   <h2>What each guide assumes</h2>
   <ul class="spec-list">

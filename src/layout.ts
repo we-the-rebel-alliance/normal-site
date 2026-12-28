@@ -1,5 +1,6 @@
 export interface SiteConfig {
   readonly appUrl?: string;
+  readonly identityUrl?: string;
 }
 
 export interface PageMeta {

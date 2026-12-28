@@ -1,6 +1,8 @@
-import { renderCodeBox, renderPage, type SiteConfig } from "../layout.ts";
+import { escapeHtml, renderCodeBox, renderPage, type SiteConfig } from "../layout.ts";
 
 export function buildConnectSlackPage(config: SiteConfig = {}): string {
+  const identityBase = config.identityUrl ?? "https://<your-identity-address>";
+  const callbackUrl = `${identityBase}/v1/connectors/slack/callback`;
   const manifest = `{
   "display_information": {
     "name": "Normal Workspace (Internal)",
@@ -8,7 +10,7 @@ export function buildConnectSlackPage(config: SiteConfig = {}): string {
   },
   "oauth_config": {
     "redirect_urls": [
-      "https://<your-identity-address>/v1/connectors/slack/callback"
+      "${callbackUrl}"
     ],
     "scopes": {
       "user": [
@@ -45,6 +47,10 @@ export function buildConnectSlackPage(config: SiteConfig = {}): string {
   const scopeList =
     "channels:history,channels:read,channels:write,chat:write,files:write,groups:history,groups:read,groups:write,im:history,im:read,im:write,mpim:history,mpim:read,mpim:write,reactions:write,search:read.im,search:read.mpim,search:read.private,search:read.public,users:read";
 
+  const step2Text = config.identityUrl
+    ? `Pick your own Slack workspace and paste the manifest below (its redirect URL is set to <code>${escapeHtml(callbackUrl)}</code>).`
+    : `Pick your own Slack workspace and paste the manifest below, replacing <code>&lt;your-identity-address&gt;</code> with your Identity hostname.`;
+
   return renderPage({
     path: "connect/slack/index.html",
     navKey: "connect",
@@ -65,7 +71,7 @@ export function buildConnectSlackPage(config: SiteConfig = {}): string {
   </p>
 
   <div class="callout">
-    <strong>Own workspace only:</strong> internal apps created inside your own Slack workspace keep Tier 3 limits and Slack MCP access. Slack treats manifest templates distributed to outside paying customers as commercial distribution requiring a Slack Marketplace or partner agreement.
+    <strong>Own workspace only:</strong> internal apps created inside your own Slack workspace keep Tier 3 limits. If you also need Slack's MCP server, turn on <kbd>Slack Model Context Protocol (MCP) Server</kbd> under <kbd>Agents</kbd>. Slack treats manifest templates distributed to outside paying customers as commercial distribution requiring a Slack Marketplace or partner agreement.
   </div>
 
   <h2>Prerequisites</h2>
@@ -76,14 +82,14 @@ export function buildConnectSlackPage(config: SiteConfig = {}): string {
 
   <h2>Steps</h2>
   <ol class="steps">
-    <li>Open Slack app settings (<code>api.slack.com/apps?new_app=1</code>) and choose to create a new app from a manifest.</li>
-    <li>Pick your own Slack workspace and paste the manifest below, replacing <code>&lt;your-identity-address&gt;</code> with your Identity hostname.</li>
+    <li>Open Slack app settings (<code>api.slack.com/apps?new_app=1</code>) and choose <kbd>From a manifest</kbd> (or <kbd>Paste a manifest</kbd>, depending on the modal shown).</li>
+    <li>${step2Text}</li>
     <li>Click <kbd>Next</kbd>, check that the summary matches the scopes and redirect URL, and click <kbd>Create</kbd>.</li>
-    <li>If you want rotating refresh tokens, open <kbd>OAuth &amp; Permissions</kbd> and enable token rotation. Identity preserves user scopes on refresh.</li>
+    <li>Optional: if you want rotating refresh tokens, open <kbd>OAuth &amp; Permissions</kbd> and enable token rotation (or set <code>"token_rotation_enabled": true</code> in the manifest beforehand). <strong>Warning:</strong> Slack does not let you turn token rotation off once enabled, and rotating user tokens expire every <strong>12 hours</strong> (<code>43200</code> seconds). Identity preserves user scopes on refresh.</li>
     <li>Open <kbd>Basic Information</kbd> in the sidebar and find the <kbd>App Credentials</kbd> section.</li>
     <li>Copy the <kbd>Client ID</kbd> and <kbd>Client Secret</kbd>. Never paste them into chat, tickets or git.</li>
     <li>In your operator console, open <kbd>Identity</kbd> &rarr; <kbd>Organisations</kbd> &rarr; <kbd>Connectors</kbd> &rarr; <kbd>Slack</kbd>. Paste the credentials and the comma-separated user scopes below.</li>
-    <li>Click <kbd>Save Connector</kbd>, then click <kbd>Connect for me</kbd>, approve on Slack, and confirm your connection completes.</li>
+    <li>Click <kbd>Save Connector</kbd>, then click <kbd>Connect for me</kbd>, approve on Slack, and confirm the redirect ends with <code>#connector_connected=true&amp;kind=slack</code>.</li>
   </ol>
 
   ${renderCodeBox("slack-manifest", "Slack app manifest (20 user scopes, no bot user needed)", manifest)}

@@ -25,13 +25,13 @@ export function buildConnectAffinityPage(config: SiteConfig = {}): string {
   </p>
 
   <div class="callout">
-    <strong>Current status:</strong> without this one-time step, Affinity refuses sign-in with <code>Auth Error (SERVER-OAUTH-003): Unknown client_id</code>.
+    <strong>Current status:</strong> without this one-time step, Affinity refuses sign-in with <code>Auth Error (SERVER-OAUTH-003): Unknown client_id</code>. The Client URL (CIMD) procedure below matches Affinity's documentation and still awaits live end-to-end confirmation with an Affinity administrator account.
   </div>
 
   <h2>Prerequisites</h2>
   <ul>
     <li>Affinity plan: <strong>Scale</strong>, <strong>Advanced</strong> or <strong>Enterprise</strong>.</li>
-    <li>Permission: <kbd>Manage all OAuth apps</kbd> (Administrators have it by default).</li>
+    <li>Permission: <kbd>Manage all OAuth apps</kbd> (Administrators have it by default; configuring an IP allowlist may also require <kbd>Manage IP allowlist</kbd>).</li>
     <li>Our Client URL (CIMD): <code>${escapeHtml(cimdUrl)}</code></li>
   </ul>
 
@@ -51,12 +51,12 @@ export function buildConnectAffinityPage(config: SiteConfig = {}): string {
   <ul>
     <li>If the metadata document changes, open the app in <kbd>Manage Apps</kbd> and click <kbd>Refresh Metadata</kbd>.</li>
     <li>To change scopes or allowed IP addresses, click <kbd>Edit Details</kbd>.</li>
-    <li>Clicking <kbd>Revoke App</kbd> disconnects everyone in your organisation immediately.</li>
+    <li>Clicking <kbd>Revoke App</kbd> disconnects everyone in your organisation immediately and deletes an app you created permanently. (A CIMD client can be re-added from the same URL, though members must reconnect.)</li>
   </ul>
 
   <h2>Alternative: create your own OAuth App</h2>
   <p>
-    Go to <kbd>Settings</kbd> &rarr; <kbd>Manage Apps</kbd> &rarr; <kbd>New App</kbd> &rarr; <kbd>OAuth App</kbd> (or <kbd>New OAuth App</kbd>). Enter a <kbd>Name</kbd> and <kbd>Description</kbd>, choose <kbd>Client type</kbd> (<kbd>Public</kbd> uses PKCE with no secret; <kbd>Confidential</kbd> shows its secret only once), enter one <kbd>Redirect URI</kbd> per line, pick <kbd>Allowed scopes</kbd> (<code>api</code>, <code>api.read</code>, <code>mcp</code>, <code>mcp.read</code>, or <code>offline_access</code>), and click <kbd>Add App</kbd>. Copy the <kbd>Client ID</kbd> into your Affinity plugin configuration (<code>accounts.&lt;name&gt;.clientId</code>).
+    Go to <kbd>Settings</kbd> &rarr; <kbd>Manage Apps</kbd> &rarr; <kbd>New App</kbd> &rarr; <kbd>OAuth App</kbd> (or <kbd>New OAuth App</kbd>). Enter a <kbd>Name</kbd> and <kbd>Description</kbd>, choose <kbd>Client type</kbd> (defaults to <kbd>Public</kbd>, which uses PKCE with no secret; <kbd>Confidential</kbd> shows its secret only once and it cannot be rotated if lost), enter one <kbd>Redirect URI</kbd> per line, pick <kbd>Allowed scopes</kbd> (<code>api</code>, <code>api.read</code>, <code>mcp</code>, <code>mcp.read</code>, or <code>offline_access</code>), and click <kbd>Add App</kbd>. Copy the <kbd>Client ID</kbd> into your Affinity plugin configuration (<code>accounts.&lt;name&gt;.clientId</code>).
   </p>
   <p><a class="btn" href="/connect">Back to all services</a></p>
 </article>

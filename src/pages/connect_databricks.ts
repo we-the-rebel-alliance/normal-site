@@ -40,14 +40,14 @@ export function buildConnectDatabricksPage(config: SiteConfig = {}): string {
     <li>Click the <kbd>Settings</kbd> icon in the sidebar.</li>
     <li>Open the <kbd>App connections</kbd> tab and click <kbd>Add connection</kbd>.</li>
     <li>If <kbd>Connection type</kbd> is shown (Public Preview), choose <kbd>Standard application</kbd> or <kbd>AI agent</kbd>. You cannot change this type later in the UI.</li>
-    <li>Enter a name for the connection and add your redirect URL: <code>${escapeHtml(redirectUrl)}</code> (or the callback URL shown in your plugin form).</li>
-    <li>Choose <kbd>Access scopes</kbd> matching what your team needs (such as <kbd>SQL</kbd>; <code>openid</code>, <code>email</code>, <code>profile</code> and <code>offline_access</code> are allowed automatically).</li>
+    <li>Enter a name for the connection and add your redirect URLs: <code>${escapeHtml(redirectUrl)}</code> (or the callback URL shown in your plugin form).</li>
+    <li>Choose <kbd>Access scopes</kbd> matching what your team needs (<kbd>SQL</kbd> for SQL-only queries, or broader API scopes to match <code>all-apis</code> in the plugin form; <code>openid</code>, <code>email</code>, <code>profile</code> and <code>offline_access</code> are allowed automatically).</li>
     <li>Review the access token TTL (default <code>60</code> minutes) and refresh token TTL (default <code>10080</code> minutes). Leave <kbd>Generate a client secret</kbd> unchecked for public PKCE clients, or check it for confidential clients and save the secret immediately (it cannot be viewed again).</li>
     <li>Copy the generated client ID from the <kbd>Connection created</kbd> dialog and share it with your members alongside the workspace URL. Allow up to <strong>30 minutes</strong> for Databricks to process OAuth application updates.</li>
   </ol>
 
   <div class="callout">
-    <strong>Editing or removing:</strong> click the connection name under <kbd>Settings</kbd> &rarr; <kbd>App connections</kbd> to change redirect URLs or TTLs. Click <kbd>Remove</kbd> to disable it and break existing connections.
+    <strong>Editing or removing:</strong> click the connection name under <kbd>Settings</kbd> &rarr; <kbd>App connections</kbd> to change redirect URLs or TTLs. Click <kbd>Remove</kbd> (or use the kebab menu next to the app name) to disable it and break existing connections.
   </div>
   <p><a class="btn" href="/connect">Back to all services</a></p>
 </article>
