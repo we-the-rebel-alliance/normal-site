@@ -511,18 +511,32 @@ describe("normal-site build and release checks", () => {
     ]);
   });
 
-  test("validates external download links without auth headers and catches /releases/latest/ and 404", async () => {
+  test("validates external download links without auth headers and catches /releases/latest and 404", async () => {
     const extracted = extractDownloadUrlsFromText(
       "sample.html",
       `<a download href="https://example.invalid/tool.tar.gz?a=1&amp;b=2">get</a>
+       <a href="https://example.invalid/get-app" download>app</a>
+       <a download href='https://example.invalid/single.zip'>single</a>
+       <a download data-href="https://example.invalid/ignore-data-attr">nope</a>
        curl -fsSL https://example.invalid/install.sh
-       https://example.invalid/org/repo/releases/download/v1.0.0/app.zip
+       curl -fsSLO \\
+         https://example.invalid/continued.sh
+       curl -H "Origin: https://example.invalid" https://example.invalid/header-test.sh
+       curl -fsSL https://&lt;your-host&gt;/install.sh
+       Use curl to check https://itsnormal.ai/support.
+       &lt;https://example.invalid/org/repo/releases/download/v1.0.0/app.zip&gt;
+       https://example.invalid/org/repo/releases/download/v1.0.0/extra.tar.xz
        https://&lt;your-host&gt;/releases/download/v1.0.0/skip.zip`,
     );
     expect(extracted.map((x) => x.url)).toEqual([
       "https://example.invalid/tool.tar.gz?a=1&b=2",
+      "https://example.invalid/get-app",
+      "https://example.invalid/single.zip",
       "https://example.invalid/install.sh",
+      "https://example.invalid/continued.sh",
+      "https://example.invalid/header-test.sh",
       "https://example.invalid/org/repo/releases/download/v1.0.0/app.zip",
+      "https://example.invalid/org/repo/releases/download/v1.0.0/extra.tar.xz",
     ]);
 
     const seenHeaders: Array<{ url: string; method: string; auth: string | null }> = [];
@@ -539,19 +553,22 @@ describe("normal-site build and release checks", () => {
     const results = await checkDownloadUrls(
       [
         { file: "a.html", url: "https://example.invalid/releases/latest/download/a.tar.gz" },
+        { file: "a2.html", url: "https://example.invalid/releases/latest" },
         { file: "b.html", url: "https://example.invalid/ok.tar.gz" },
         { file: "c.html", url: "https://example.invalid/head-405.tar.gz" },
         { file: "d.html", url: "https://example.invalid/missing.tar.gz" },
       ],
-      { fetchImpl: mockFetch, retries: 0 },
+      { fetchImpl: mockFetch, retries: 0, retryDelayMs: 0 },
     );
 
     expect(results[0]?.ok).toBe(false);
-    expect(results[0]?.error).toContain("/releases/latest/");
-    expect(results[1]).toEqual({ url: "https://example.invalid/ok.tar.gz", ok: true, status: 200, method: "HEAD" });
-    expect(results[2]).toEqual({ url: "https://example.invalid/head-405.tar.gz", ok: true, status: 206, method: "GET" });
-    expect(results[3]?.ok).toBe(false);
-    expect(results[3]?.status).toBe(404);
+    expect(results[0]?.error).toContain("/releases/latest");
+    expect(results[1]?.ok).toBe(false);
+    expect(results[1]?.error).toContain("/releases/latest");
+    expect(results[2]).toEqual({ url: "https://example.invalid/ok.tar.gz", ok: true, status: 200, method: "HEAD" });
+    expect(results[3]).toEqual({ url: "https://example.invalid/head-405.tar.gz", ok: true, status: 206, method: "GET" });
+    expect(results[4]?.ok).toBe(false);
+    expect(results[4]?.status).toBe(404);
     expect(seenHeaders.every((h) => h.auth === null)).toBe(true);
   });
 
