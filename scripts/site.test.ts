@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import os from "node:os";
 import path from "node:path";
 import { buildSite, ROUTES } from "./build.ts";
+import { checkDownloadUrls, extractDownloadUrls, extractDownloadUrlsFromText } from "./check-downloads.ts";
 import { packageSiteRelease } from "./release.ts";
 
 const tempDirs: string[] = [];
@@ -491,6 +492,67 @@ describe("normal-site build and release checks", () => {
     const workflow = readFileSync(path.resolve(import.meta.dir, "..", ".github/workflows/release.yml"), "utf8");
     expect(workflow).toContain("*-beta) prerelease_args=(--prerelease)");
     expect(workflow).toContain('"${prerelease_args[@]}"');
+  });
+
+  test("pins browser extension downloads to an explicit tag instead of /releases/latest/", () => {
+    const browser = readFileSync(path.join(outDir, "browser/index.html"), "utf8");
+    expect(browser).toContain(
+      "https://github.com/we-the-rebel-alliance/browser-extension/releases/download/v0.1.2/normal-browser-unpacked-0.1.2.tar.gz",
+    );
+    expect(browser).toContain(
+      "https://github.com/we-the-rebel-alliance/browser-extension/releases/download/v0.1.2/SHA256SUMS",
+    );
+    expect(browser).not.toContain("/releases/latest/");
+
+    const urls = extractDownloadUrls(outDir);
+    expect(urls.map((u) => u.url)).toEqual([
+      "https://github.com/we-the-rebel-alliance/browser-extension/releases/download/v0.1.2/normal-browser-unpacked-0.1.2.tar.gz",
+      "https://github.com/we-the-rebel-alliance/browser-extension/releases/download/v0.1.2/SHA256SUMS",
+    ]);
+  });
+
+  test("validates external download links without auth headers and catches /releases/latest/ and 404", async () => {
+    const extracted = extractDownloadUrlsFromText(
+      "sample.html",
+      `<a download href="https://example.invalid/tool.tar.gz?a=1&amp;b=2">get</a>
+       curl -fsSL https://example.invalid/install.sh
+       https://example.invalid/org/repo/releases/download/v1.0.0/app.zip
+       https://&lt;your-host&gt;/releases/download/v1.0.0/skip.zip`,
+    );
+    expect(extracted.map((x) => x.url)).toEqual([
+      "https://example.invalid/tool.tar.gz?a=1&b=2",
+      "https://example.invalid/install.sh",
+      "https://example.invalid/org/repo/releases/download/v1.0.0/app.zip",
+    ]);
+
+    const seenHeaders: Array<{ url: string; method: string; auth: string | null }> = [];
+    const mockFetch = async (url: string, init: RequestInit): Promise<Response> => {
+      const headers = new Headers(init.headers);
+      seenHeaders.push({ url, method: String(init.method), auth: headers.get("authorization") });
+      if (url.endsWith("/ok.tar.gz")) return new Response(null, { status: 200 });
+      if (url.endsWith("/head-405.tar.gz")) {
+        return new Response(null, { status: init.method === "HEAD" ? 405 : 206 });
+      }
+      return new Response(null, { status: 404 });
+    };
+
+    const results = await checkDownloadUrls(
+      [
+        { file: "a.html", url: "https://example.invalid/releases/latest/download/a.tar.gz" },
+        { file: "b.html", url: "https://example.invalid/ok.tar.gz" },
+        { file: "c.html", url: "https://example.invalid/head-405.tar.gz" },
+        { file: "d.html", url: "https://example.invalid/missing.tar.gz" },
+      ],
+      { fetchImpl: mockFetch, retries: 0 },
+    );
+
+    expect(results[0]?.ok).toBe(false);
+    expect(results[0]?.error).toContain("/releases/latest/");
+    expect(results[1]).toEqual({ url: "https://example.invalid/ok.tar.gz", ok: true, status: 200, method: "HEAD" });
+    expect(results[2]).toEqual({ url: "https://example.invalid/head-405.tar.gz", ok: true, status: 206, method: "GET" });
+    expect(results[3]?.ok).toBe(false);
+    expect(results[3]?.status).toBe(404);
+    expect(seenHeaders.every((h) => h.auth === null)).toBe(true);
   });
 
   test("packages a deterministic normal-site.tar with verified release.json and SHA256SUMS", () => {

@@ -9,6 +9,7 @@
     "build": "bun run scripts/build.ts",
     "release": "bun run scripts/release.ts",
     "test": "bun test scripts",
-    "check": "bun run build && bun test scripts"
+    "check": "bun run build && bun test scripts",
+    "check:downloads": "bun run scripts/check-downloads.ts"
   }
 }
