@@ -765,7 +765,7 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
             `${id}.specs[${specIndex}]: document x-surface does not match surface id ${specId}`,
           );
         }
-        if (audience === "public-builder") assertPublicSafe(document, `${id}.specs[${specIndex}]`);
+        if (audience === "public-builder") assertPublicSafe(document, `${id}.specs[${specIndex}]`, { openApiSchemaObjects: true });
         const runtimePath = rawSpec.runtimePath;
         const specDocument = {
           id: specId,
@@ -868,7 +868,7 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
       const packageFile = packageRef.file as string;
       const pkg = parseJsonStrict(packageVerified.text, packageFile);
       need(isRecord(pkg), `${id}: plugin package manifest must be an object`);
-      assertNoPrivateMarkers(pkg, `${id}.packageManifest`);
+      assertNoPrivateMarkers(pkg, `${id}.packageManifest`, { packageActionSchemas: true });
       const packageName = needString(pkg.name, `${id}.packageManifest.name`);
       const packageVersion = needString(pkg.version, `${id}.packageManifest.version`);
       need(

@@ -1444,8 +1444,10 @@ describe("brand-neutral docs hub", () => {
         },
       },
     };
-    expect(() => assertPublicSafe(document, "spec")).not.toThrow();
-    expect(() => assertNoPrivateMarkers(document, "spec")).not.toThrow();
+    const schemaOptions = { openApiSchemaObjects: true };
+    expect(() => assertPublicSafe(document, "spec")).toThrow(/visibility/iu);
+    expect(() => assertPublicSafe(document, "spec", schemaOptions)).not.toThrow();
+    expect(() => assertNoPrivateMarkers(document, "spec", schemaOptions)).not.toThrow();
 
     const withPath = (mutate: (doc: any) => void) => {
       const copy = structuredClone(document) as any;
@@ -1459,6 +1461,7 @@ describe("brand-neutral docs hub", () => {
           doc.components.schemas.conversation.properties.conversations.items.properties.visibility = "private";
         }),
         "spec",
+        schemaOptions,
       ),
     ).toThrow(/visibility/iu);
     expect(() =>
@@ -1467,6 +1470,7 @@ describe("brand-neutral docs hub", () => {
           doc.components.schemas.conversation.properties.conversations.items.properties.visibility["x-internal"] = true;
         }),
         "spec",
+        schemaOptions,
       ),
     ).toThrow(/internal/iu);
     expect(() =>
@@ -1475,6 +1479,7 @@ describe("brand-neutral docs hub", () => {
           doc.components.schemas.conversation.properties.conversations.items.properties.visibility.visibility = "private";
         }),
         "spec",
+        schemaOptions,
       ),
     ).toThrow(/visibility/iu);
     expect(() =>
@@ -1483,6 +1488,7 @@ describe("brand-neutral docs hub", () => {
           doc.components.schemas.conversation.visibility = "private";
         }),
         "spec",
+        schemaOptions,
       ),
     ).toThrow(/visibility/iu);
     expect(() =>
@@ -1491,6 +1497,7 @@ describe("brand-neutral docs hub", () => {
           doc["x-meta"] = { properties: { visibility: { type: "string" } } };
         }),
         "spec",
+        schemaOptions,
       ),
     ).toThrow(/visibility/iu);
     expect(() =>
@@ -1499,6 +1506,7 @@ describe("brand-neutral docs hub", () => {
           doc.components.schemas.conversation.properties["x-visibility"] = { type: "string" };
         }),
         "spec",
+        schemaOptions,
       ),
     ).toThrow(/visibility/iu);
     expect(() =>
@@ -1510,6 +1518,7 @@ describe("brand-neutral docs hub", () => {
           };
         }),
         "spec",
+        schemaOptions,
       ),
     ).toThrow(/visibility/iu);
     expect(() =>
@@ -1518,6 +1527,7 @@ describe("brand-neutral docs hub", () => {
           doc.components.schemas.conversation.visibility = { type: "string" };
         }),
         "spec",
+        schemaOptions,
       ),
     ).toThrow(/visibility/iu);
     expect(() => assertPublicSafe({ properties: { visibility: { type: "string" } } }, "plain")).toThrow(
