@@ -24,6 +24,12 @@ const RELEASE_ALIASES = new Map<string, DeclaredReleaseAvailability>(
 const UNPROVEN_STATUS =
   /^(?:unproven|unverified|unchecked|not[ _-]?run|skipped|pending|unknown|conditional|partial|not[ _-]?proven)$/iu;
 const FAILED_STATUS = /^(?:fail|failed|error|errored|blocked)$/iu;
+const RESOLVED_STATUS =
+  /^(?:pass|passed|performed|ok|success|successful|succeeded|complete|completed|done|valid|verified|accepted)$/iu;
+
+function isUnresolvedStatus(status: string): boolean {
+  return UNPROVEN_STATUS.test(status) || (!FAILED_STATUS.test(status) && !RESOLVED_STATUS.test(status));
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -921,11 +927,18 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
       reportOk = value.ok;
       if (value.ok === false) hasFailure = true;
     }
-    let unprovenEntries: Array<{
+    interface MirrorEntry {
       readonly name: string;
       readonly note: string;
       readonly explicitId?: string;
-    }> = [];
+      readonly path?: string;
+      readonly message: string;
+    }
+    const mirrorKey = (entry: MirrorEntry): string =>
+      entry.explicitId !== undefined
+        ? JSON.stringify([entry.explicitId, entry.path ?? "", entry.message])
+        : `note:${entry.note}`;
+    let unprovenEntries: MirrorEntry[] = [];
     if (value.unproven !== undefined) {
       if (typeof value.unproven === "number") {
         need(
@@ -938,26 +951,28 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
         unprovenEntries = value.unproven.map((entry, index) => {
           const context = `${file}.unproven[${index}]`;
           need(isRecord(entry), `${context}: unproven entry must be an object`);
-          const reason = optionalString(entry.reason ?? entry.message, `${context}.reason`);
-          need(reason !== undefined, `${context}: unproven entry needs a reason or message`);
+          const message = optionalString(entry.reason ?? entry.message, `${context}.reason`);
+          need(message !== undefined, `${context}: unproven entry needs a reason or message`);
           const explicitId = optionalString(entry.id, `${context}.id`);
           const name = explicitId ?? "Unproven check";
           const entryPath = optionalString(entry.path, `${context}.path`);
           const fix = optionalString(entry.fix, `${context}.fix`);
-          const note = [entryPath ? `${entryPath}: ${reason}` : reason, fix ? `Fix: ${fix}` : ""]
+          const note = [entryPath ? `${entryPath}: ${message}` : message, fix ? `Fix: ${fix}` : ""]
             .filter(Boolean)
             .join(" ");
-          return { name, note, ...(explicitId ? { explicitId } : {}) };
+          return {
+            name,
+            note,
+            message,
+            ...(explicitId ? { explicitId } : {}),
+            ...(entryPath ? { path: entryPath } : {}),
+          };
         });
       } else {
         throw new Error(`${file}: unproven must be a non-negative integer or an array`);
       }
     }
-    const warningRefs: Array<{
-      readonly explicitId?: string;
-      readonly note: string;
-      matched: boolean;
-    }> = [];
+    const warningItems: MirrorEntry[] = [];
     if (value.findings !== undefined) {
       need(Array.isArray(value.findings), `${file}: findings must be an array`);
       for (const [index, finding] of value.findings.entries()) {
@@ -973,15 +988,33 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
         const note = [findingPath ? `${findingPath}: ${message}` : message, fix ? `Fix: ${fix}` : ""]
           .filter(Boolean)
           .join(" ");
-        addCheck(id, level === "error" ? "failed" : "unproven", note);
-        if (level === "warning") {
-          warningRefs.push({
-            ...(explicitId ? { explicitId } : {}),
+        if (level === "error") {
+          addCheck(id, "failed", note);
+        } else {
+          warningItems.push({
+            name: id,
             note,
-            matched: false,
+            message,
+            ...(explicitId ? { explicitId } : {}),
+            ...(findingPath ? { path: findingPath } : {}),
           });
         }
       }
+    }
+    const matchedWarnings = new Set<number>();
+    const usedEntries = new Set<number>();
+    for (const [warningIndex, warning] of warningItems.entries()) {
+      const key = mirrorKey(warning);
+      const matchIndex = unprovenEntries.findIndex(
+        (entry, entryIndex) => !usedEntries.has(entryIndex) && mirrorKey(entry) === key,
+      );
+      if (matchIndex >= 0) {
+        usedEntries.add(matchIndex);
+        matchedWarnings.add(warningIndex);
+      }
+    }
+    for (const [warningIndex, warning] of warningItems.entries()) {
+      if (!matchedWarnings.has(warningIndex)) addCheck(warning.name, "unproven", warning.note);
     }
     let entries: unknown[] | undefined;
     for (const key of ["checks", "cases", "results", "conformance"]) {
@@ -1006,21 +1039,10 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
       }
     }
     for (const entry of unprovenEntries) {
-      const identity = entry.explicitId !== undefined ? `id:${entry.explicitId}` : `note:${entry.note}`;
-      const mirrored = warningRefs.find((warning) => {
-        if (warning.matched) return false;
-        const warningIdentity =
-          warning.explicitId !== undefined ? `id:${warning.explicitId}` : `note:${warning.note}`;
-        return warningIdentity === identity;
-      });
-      if (mirrored) {
-        mirrored.matched = true;
-        continue;
-      }
       addCheck(entry.name, "unproven", entry.note);
     }
     if (declaredUnproven > 0 && !checks.some((check) => /^(?:release )?verification summary$/iu.test(check.name))) {
-      const visibleUnproven = checks.filter((check) => UNPROVEN_STATUS.test(check.status)).length;
+      const visibleUnproven = checks.filter((check) => isUnresolvedStatus(check.status)).length;
       const summaryCount = Math.max(declaredUnproven, visibleUnproven);
       addCheck(
         "Release verification summary",
@@ -1037,12 +1059,12 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
 
   const summaryChecks = checks.filter((check) => /^(?:release )?verification summary$/iu.test(check.name));
   const reportedItems = summaryChecks
-    .filter((check) => UNPROVEN_STATUS.test(check.status))
+    .filter((check) => isUnresolvedStatus(check.status))
     .map((check) => /(\d+) item/iu.exec(check.note)?.[1])
     .filter((value): value is string => value !== undefined)
     .map((value) => Number.parseInt(value, 10));
   const nonSummaryUnproven = checks.filter(
-    (check) => UNPROVEN_STATUS.test(check.status) && !/^(?:release )?verification summary$/iu.test(check.name),
+    (check) => isUnresolvedStatus(check.status) && !/^(?:release )?verification summary$/iu.test(check.name),
   ).length;
   const unprovenCount = Math.max(declaredUnproven, nonSummaryUnproven, ...reportedItems);
   return {
