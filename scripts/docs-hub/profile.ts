@@ -612,38 +612,135 @@ function readJsonFile(
 
 const OPENAPI_METHOD_KEYS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"] as const;
 
+const OPENAPI_ROOT_KEYS = new Set([
+  "openapi",
+  "info",
+  "jsonSchemaDialect",
+  "servers",
+  "paths",
+  "webhooks",
+  "components",
+  "security",
+  "tags",
+  "externalDocs",
+]);
+
 function isOpenApiDocument(value: unknown): value is Record<string, unknown> {
-  return isRecord(value) && typeof value.openapi === "string" && /^3\.\d+(?:\.|$)/u.test(value.openapi);
+  if (!isRecord(value)) return false;
+  if (typeof value.openapi !== "string" || !/^3\.1(?:\.|$)/u.test(value.openapi)) return false;
+  if (!isRecord(value.info) || typeof value.info.title !== "string" || typeof value.info.version !== "string") {
+    return false;
+  }
+  if (!isRecord(value.paths)) return false;
+  return Object.keys(value).every(
+    (key) => OPENAPI_ROOT_KEYS.has(key) || key.toLowerCase().startsWith("x-"),
+  );
 }
 
-function looksLikeSchemaObject(value: Record<string, unknown>): boolean {
-  return [
-    "type",
-    "properties",
-    "items",
-    "allOf",
-    "anyOf",
-    "oneOf",
-    "$ref",
-    "additionalProperties",
-    "patternProperties",
-    "prefixItems",
-    "enum",
-    "const",
-    "required",
-    "$defs",
-    "definitions",
-  ].some((key) => Object.prototype.hasOwnProperty.call(value, key));
+const SCHEMA_OBJECT_KEYWORDS = new Set([
+  "$schema",
+  "$id",
+  "$ref",
+  "$anchor",
+  "$dynamicRef",
+  "$dynamicAnchor",
+  "$vocabulary",
+  "$comment",
+  "$defs",
+  "title",
+  "description",
+  "default",
+  "deprecated",
+  "readOnly",
+  "writeOnly",
+  "examples",
+  "example",
+  "type",
+  "enum",
+  "const",
+  "multipleOf",
+  "maximum",
+  "exclusiveMaximum",
+  "minimum",
+  "exclusiveMinimum",
+  "maxLength",
+  "minLength",
+  "pattern",
+  "format",
+  "contentEncoding",
+  "contentMediaType",
+  "contentSchema",
+  "items",
+  "prefixItems",
+  "additionalItems",
+  "contains",
+  "minContains",
+  "maxContains",
+  "maxItems",
+  "minItems",
+  "uniqueItems",
+  "properties",
+  "patternProperties",
+  "additionalProperties",
+  "unevaluatedProperties",
+  "dependentSchemas",
+  "dependentRequired",
+  "propertyNames",
+  "required",
+  "minProperties",
+  "maxProperties",
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "not",
+  "if",
+  "then",
+  "else",
+  "nullable",
+  "discriminator",
+  "externalDocs",
+  "xml",
+  "x-internal",
+]);
+
+const SCHEMA_TYPES = new Set(["object", "array", "string", "number", "integer", "boolean", "null"]);
+
+function isGenuineSchemaObject(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value)) return false;
+  for (const key of Object.keys(value)) {
+    if (!SCHEMA_OBJECT_KEYWORDS.has(key)) return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, "type")) {
+    const type = value.type;
+    if (typeof type === "string") {
+      if (!SCHEMA_TYPES.has(type)) return false;
+    } else if (Array.isArray(type)) {
+      if (type.length === 0 || !type.every((item) => typeof item === "string" && SCHEMA_TYPES.has(item))) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(value, "properties") && !isRecord(value.properties)) return false;
+  if (Object.prototype.hasOwnProperty.call(value, "enum") && !Array.isArray(value.enum)) return false;
+  if (Object.prototype.hasOwnProperty.call(value, "required")) {
+    if (!Array.isArray(value.required) || !value.required.every((item) => typeof item === "string")) return false;
+  }
+  for (const key of ["title", "description", "pattern", "format", "contentEncoding", "contentMediaType"]) {
+    if (Object.prototype.hasOwnProperty.call(value, key) && typeof value[key] !== "string") return false;
+  }
+  return true;
 }
 
 /** Record schema objects used as `visibility` property values in genuine Schema Object property maps. */
 function collectSchemaPropertyValues(schema: unknown, allowed: WeakSet<object>, visited: WeakSet<object>): void {
-  if (!isRecord(schema) || visited.has(schema)) return;
+  if (!isGenuineSchemaObject(schema) || visited.has(schema)) return;
   visited.add(schema);
   const properties = schema.properties;
   if (isRecord(properties)) {
     for (const [name, child] of Object.entries(properties)) {
-      if (name === "visibility" && isRecord(child)) allowed.add(child);
+      if (name === "visibility" && isGenuineSchemaObject(child)) allowed.add(child);
       collectSchemaPropertyValues(child, allowed, visited);
     }
   }
@@ -679,14 +776,45 @@ function collectSchemaPropertyValues(schema: unknown, allowed: WeakSet<object>, 
   }
 }
 
+/** Record schema positions only from documented plugin package action input and output fields. */
+function collectPackageSchemaPropertyValues(value: unknown): WeakSet<object> {
+  const allowed = new WeakSet<object>();
+  const visited = new WeakSet<object>();
+  if (
+    !isRecord(value) ||
+    typeof value.name !== "string" ||
+    typeof value.version !== "string" ||
+    (!isRecord(value.capabilities) && !isRecord(value.metal))
+  ) {
+    return allowed;
+  }
+  const collectActions = (container: unknown) => {
+    if (!isRecord(container) || !Array.isArray(container.actions)) return;
+    for (const action of container.actions) {
+      if (!isRecord(action)) continue;
+      for (const key of ["input", "output"]) {
+        const schema = action[key];
+        if (isGenuineSchemaObject(schema)) collectSchemaPropertyValues(schema, allowed, visited);
+      }
+    }
+  };
+  if (isRecord(value.capabilities)) collectActions(value.capabilities);
+  if (isRecord(value.metal)) collectActions(value.metal);
+  return allowed;
+}
+
 /** Locate schemas from documented OpenAPI 3.1 Schema Object positions only. */
 function collectOpenApiSchemaPropertyValues(document: Record<string, unknown>): WeakSet<object> {
   const allowed = new WeakSet<object>();
   const visited = new WeakSet<object>();
   const visitSchema = (schema: unknown) => collectSchemaPropertyValues(schema, allowed, visited);
+  const isExtensionKey = (key: string) => key.toLowerCase().startsWith("x-");
+  const isResponseKey = (key: string) => key === "default" || /^[1-5](?:[0-9]{2}|XX)$/iu.test(key);
+  const isMediaTypeKey = (key: string) => /^[^/\s]+\/[^/\s]+$/u.test(key);
   const visitContent = (content: unknown) => {
     if (!isRecord(content)) return;
-    for (const media of Object.values(content)) {
+    for (const [mediaType, media] of Object.entries(content)) {
+      if (!isMediaTypeKey(mediaType)) continue;
       if (isRecord(media) && media.schema !== undefined) visitSchema(media.schema);
     }
   };
@@ -702,7 +830,10 @@ function collectOpenApiSchemaPropertyValues(document: Record<string, unknown>): 
   const visitResponse = (response: unknown) => {
     if (!isRecord(response)) return;
     if (isRecord(response.headers)) {
-      for (const header of Object.values(response.headers)) visitParameter(header);
+      for (const [name, header] of Object.entries(response.headers)) {
+        if (isExtensionKey(name)) continue;
+        visitParameter(header);
+      }
     }
     visitContent(response.content);
   };
@@ -713,11 +844,14 @@ function collectOpenApiSchemaPropertyValues(document: Record<string, unknown>): 
     }
     if (operation.requestBody !== undefined) visitRequestBody(operation.requestBody);
     if (isRecord(operation.responses)) {
-      for (const response of Object.values(operation.responses)) visitResponse(response);
+      for (const [status, response] of Object.entries(operation.responses)) {
+        if (!isResponseKey(status)) continue;
+        visitResponse(response);
+      }
     }
     if (isRecord(operation.callbacks)) {
-      for (const callback of Object.values(operation.callbacks)) {
-        if (!isRecord(callback)) continue;
+      for (const [name, callback] of Object.entries(operation.callbacks)) {
+        if (isExtensionKey(name) || !isRecord(callback)) continue;
         for (const expression of Object.values(callback)) visitPathItem(expression);
       }
     }
@@ -732,47 +866,54 @@ function collectOpenApiSchemaPropertyValues(document: Record<string, unknown>): 
     }
   };
   if (isRecord(document.paths)) {
-    for (const item of Object.values(document.paths)) visitPathItem(item);
+    for (const [pathKey, item] of Object.entries(document.paths)) {
+      if (!pathKey.startsWith("/")) continue;
+      visitPathItem(item);
+    }
   }
   if (isRecord(document.webhooks)) {
-    for (const item of Object.values(document.webhooks)) visitPathItem(item);
+    for (const [name, item] of Object.entries(document.webhooks)) {
+      if (isExtensionKey(name)) continue;
+      visitPathItem(item);
+    }
   }
   const components = document.components;
   if (isRecord(components)) {
-    if (isRecord(components.schemas)) {
-      for (const schema of Object.values(components.schemas)) visitSchema(schema);
-    }
-    if (isRecord(components.responses)) {
-      for (const response of Object.values(components.responses)) visitResponse(response);
-    }
-    if (isRecord(components.parameters)) {
-      for (const parameter of Object.values(components.parameters)) visitParameter(parameter);
-    }
-    if (isRecord(components.requestBodies)) {
-      for (const body of Object.values(components.requestBodies)) visitRequestBody(body);
-    }
-    if (isRecord(components.headers)) {
-      for (const header of Object.values(components.headers)) visitParameter(header);
-    }
+    const collectMap = (map: unknown, visit: (value: unknown) => void) => {
+      if (!isRecord(map)) return;
+      for (const [name, value] of Object.entries(map)) {
+        if (isExtensionKey(name)) continue;
+        visit(value);
+      }
+    };
+    collectMap(components.schemas, visitSchema);
+    collectMap(components.responses, visitResponse);
+    collectMap(components.parameters, visitParameter);
+    collectMap(components.requestBodies, visitRequestBody);
+    collectMap(components.headers, visitParameter);
     if (isRecord(components.callbacks)) {
-      for (const callback of Object.values(components.callbacks)) {
-        if (!isRecord(callback)) continue;
+      for (const [name, callback] of Object.entries(components.callbacks)) {
+        if (isExtensionKey(name) || !isRecord(callback)) continue;
         for (const expression of Object.values(callback)) visitPathItem(expression);
       }
     }
-    if (isRecord(components.pathItems)) {
-      for (const item of Object.values(components.pathItems)) visitPathItem(item);
-    }
+    collectMap(components.pathItems, visitPathItem);
   }
   return allowed;
 }
 
+export interface PublicSafetyOptions {
+  readonly openApiSchemaObjects?: boolean;
+  readonly packageActionSchemas?: boolean;
+}
+
 /** Refuse private markers and internal source evidence for the public-builder audience. */
-export function assertPublicSafe(value: unknown, context: string): void {
+export function assertPublicSafe(value: unknown, context: string, options: PublicSafetyOptions = {}): void {
   const stack = new Set<unknown>();
-  const allowedVisibilitySchemas = isOpenApiDocument(value)
-    ? collectOpenApiSchemaPropertyValues(value)
-    : new WeakSet<object>();
+  const allowedVisibilitySchemas =
+    options.openApiSchemaObjects === true && isOpenApiDocument(value)
+      ? collectOpenApiSchemaPropertyValues(value)
+      : new WeakSet<object>();
   const visibilityPattern = /["']?(?:x-)?visibility["']?\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^#\s,;}\]]+))/giu;
   const patterns: ReadonlyArray<{ readonly regex: RegExp; readonly reason: string }> = [
     {
@@ -853,12 +994,18 @@ export function assertPublicSafe(value: unknown, context: string): void {
 }
 
 /** Refuse private markers in a raw input before any normalisation or projection can drop them. */
-export function assertNoPrivateMarkers(value: unknown, context: string): void {
+export function assertNoPrivateMarkers(
+  value: unknown,
+  context: string,
+  options: PublicSafetyOptions = {},
+): void {
   const stack = new Set<unknown>();
-  const allowedVisibilitySchemas = isOpenApiDocument(value)
-    ? collectOpenApiSchemaPropertyValues(value)
-    : new WeakSet<object>();
-  const visitedSchemas = new WeakSet<object>();
+  const allowedVisibilitySchemas =
+    options.openApiSchemaObjects === true && isOpenApiDocument(value)
+      ? collectOpenApiSchemaPropertyValues(value)
+      : options.packageActionSchemas === true
+        ? collectPackageSchemaPropertyValues(value)
+        : new WeakSet<object>();
   const visibilityPattern = /["']?(?:x-)?visibility["']?\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^#\s,;}\]]+))/giu;
   const checkString = (text: string, field: string) => {
     visibilityPattern.lastIndex = 0;
@@ -884,14 +1031,6 @@ export function assertNoPrivateMarkers(value: unknown, context: string): void {
     const record = node as Record<string, unknown>;
     for (const [key, child] of Object.entries(record)) {
       checkString(key, `${field}.<key>`);
-      if (
-        (key === "schema" || key === "input" || key === "output") &&
-        isRecord(child) &&
-        !isOpenApiDocument(value) &&
-        looksLikeSchemaObject(child)
-      ) {
-        collectSchemaPropertyValues(child, allowedVisibilitySchemas, visitedSchemas);
-      }
       if (/^(?:x-)?witness(?:es)?$/iu.test(key)) {
         throw new Error(`${context}: private source witness key in ${field}.${key}`);
       }
@@ -1352,7 +1491,9 @@ function loadSpec(inputDir: string, productId: string, spec: SpecProfile, audien
   need(isRecord(value), `${spec.file}: OpenAPI document must be an object`);
   need(typeof value.openapi === "string" && /^3\.1(?:\.|$)/u.test(value.openapi), `${spec.file}: expected OpenAPI 3.1`);
   need(isRecord(value.paths), `${spec.file}: missing paths`);
-  if (audience === "public-builder") assertPublicSafe(value, spec.file);
+  if (audience === "public-builder") {
+    assertPublicSafe(value, spec.file, { openApiSchemaObjects: true });
+  }
   const document = value;
   const specDocument: SpecDocument = {
     id: spec.id,
