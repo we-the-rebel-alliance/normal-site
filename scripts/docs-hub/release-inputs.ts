@@ -139,7 +139,11 @@ export interface MaterializedReleaseInputs {
 const ID_PATTERN = /^[a-z][a-z0-9-]{0,62}$/u;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/iu;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/iu;
-const UNPROVEN_STATUS = /^(?:unproven|unverified|unchecked|not[ _-]?run|skipped|pending|unknown|conditional)$/iu;
+const UNPROVEN_STATUS =
+  /^(?:unproven|unverified|unchecked|not[ _-]?run|skipped|pending|unknown|conditional|partial|not[ _-]?proven)$/iu;
+const FAILED_STATUS = /^(?:fail|failed|error|errored|blocked)$/iu;
+const RESOLVED_STATUS =
+  /^(?:pass|passed|performed|ok|success|successful|succeeded|complete|completed|done|valid|verified|accepted)$/iu;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -336,11 +340,60 @@ function projectedCheckName(value: unknown, fallback: string): string {
   return fallback;
 }
 
+function isUnresolvedConformanceStatus(status: string): boolean {
+  return UNPROVEN_STATUS.test(status) || (!FAILED_STATUS.test(status) && !RESOLVED_STATUS.test(status));
+}
+
 function projectedCheckStatus(value: unknown, context: string): string {
   const status = optionalString(value, `${context}.status`) ?? "unproven";
   need(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/u.test(status), `${context}: invalid projected conformance status`);
-  need(!/^(?:fail|failed|error)$/iu.test(status), `${context}: conformance check failed`);
+  need(!FAILED_STATUS.test(status), `${context}: conformance check failed`);
   return status;
+}
+
+interface ConformanceFindingItem {
+  readonly index: number;
+  readonly id?: string;
+  readonly path?: string;
+  readonly message: string;
+  readonly fix?: string;
+}
+
+interface ConformanceUnprovenEntryItem {
+  readonly index: number;
+  readonly id?: string;
+  readonly path?: string;
+  readonly message: string;
+  readonly fix?: string;
+}
+
+function conformanceMirrorKey(entry: {
+  readonly id?: string;
+  readonly path?: string;
+  readonly message: string;
+}): string | undefined {
+  if (entry.id === undefined) return undefined;
+  return JSON.stringify([entry.id, entry.path ?? "", entry.message]);
+}
+
+function mirroredWarningIndexes(
+  warnings: readonly ConformanceFindingItem[],
+  unprovenEntries: readonly ConformanceUnprovenEntryItem[],
+): ReadonlySet<number> {
+  const matchedWarnings = new Set<number>();
+  const usedUnproven = new Set<number>();
+  for (const warning of warnings) {
+    const key = conformanceMirrorKey(warning);
+    if (key === undefined) continue;
+    const matchIndex = unprovenEntries.findIndex(
+      (entry, index) => !usedUnproven.has(index) && conformanceMirrorKey(entry) === key,
+    );
+    if (matchIndex >= 0) {
+      usedUnproven.add(matchIndex);
+      matchedWarnings.add(warning.index);
+    }
+  }
+  return matchedWarnings;
 }
 
 function normalizeConformance(
@@ -354,7 +407,7 @@ function normalizeConformance(
   let reportOk: boolean | undefined;
   let declaredUnprovenCount = 0;
   let warningFindingChecks = 0;
-  let unprovenEntries: unknown[] | undefined;
+  let unprovenEntries: ConformanceUnprovenEntryItem[] | undefined;
 
   if (record.ok !== undefined) {
     need(typeof record.ok === "boolean", `${label}: ok must be a boolean`);
@@ -366,20 +419,30 @@ function normalizeConformance(
       need(Number.isInteger(record.unproven) && record.unproven >= 0, `${label}: unproven must be a non-negative integer or an array`);
       declaredUnprovenCount = record.unproven;
     } else if (Array.isArray(record.unproven)) {
-      unprovenEntries = record.unproven;
       declaredUnprovenCount = record.unproven.length;
+      const entries: ConformanceUnprovenEntryItem[] = [];
       for (const [index, entry] of record.unproven.entries()) {
         const context = `${label}: unproven[${index}]`;
         need(isRecord(entry), `${context} must be an object`);
-        needString(entry.reason ?? entry.message, `${context}.reason`);
-        optionalString(entry.id, `${context}.id`);
-        optionalString(entry.path, `${context}.path`);
-        optionalString(entry.fix, `${context}.fix`);
+        const message = needString(entry.reason ?? entry.message, `${context}.reason`);
+        const id = optionalString(entry.id, `${context}.id`);
+        const entryPath = optionalString(entry.path, `${context}.path`);
+        const fix = optionalString(entry.fix, `${context}.fix`);
+        entries.push({
+          index,
+          ...(id !== undefined ? { id } : {}),
+          ...(entryPath !== undefined ? { path: entryPath } : {}),
+          message,
+          ...(fix !== undefined ? { fix } : {}),
+        });
       }
+      unprovenEntries = entries;
     } else {
       throw new Error(`${label}: unproven must be a non-negative integer or an array`);
     }
   }
+
+  const warningFindings: ConformanceFindingItem[] = [];
   if (record.findings !== undefined) {
     need(Array.isArray(record.findings), `${label}: findings must be an array`);
     for (const [index, finding] of record.findings.entries()) {
@@ -389,28 +452,42 @@ function normalizeConformance(
       const level = typeof finding.level === "string" ? finding.level.trim().toLowerCase() : "";
       need(level === "warning" || level === "error", `${context}.level must be warning or error`);
       need(level !== "error", `${context}: conformance error finding ${typeof finding.id === "string" ? finding.id : "unnamed"}: ${message}`);
-      warningFindingChecks += 1;
       const id = optionalString(finding.id, `${context}.id`);
       const findingPath = optionalString(finding.path, `${context}.path`);
       const fix = optionalString(finding.fix, `${context}.fix`);
-      if (projection) {
-        checks.push({
-          name: projectedCheckName(id, `Warning finding ${index + 1}`),
-          status: "unproven",
-          note: "Reported as a warning finding in the attached conformance report.",
-        });
-      } else {
-        const note = [findingPath ? `${findingPath}: ${message}` : message, fix ? `Fix: ${fix}` : ""]
-          .filter(Boolean)
-          .join(" ");
-        checks.push({
-          name: id ?? "Conformance warning",
-          status: "unproven",
-          note,
-        });
-      }
+      warningFindings.push({
+        index,
+        ...(id !== undefined ? { id } : {}),
+        ...(findingPath !== undefined ? { path: findingPath } : {}),
+        message,
+        ...(fix !== undefined ? { fix } : {}),
+      });
     }
   }
+
+  const matchedWarnings = mirroredWarningIndexes(warningFindings, unprovenEntries ?? []);
+  for (const finding of warningFindings) {
+    if (matchedWarnings.has(finding.index)) continue;
+    warningFindingChecks += 1;
+    if (projection) {
+      checks.push({
+        name: projectedCheckName(finding.id, `Warning finding ${finding.index + 1}`),
+        status: "unproven",
+        note: "Reported as a warning finding in the attached conformance report.",
+      });
+    } else {
+      const note = [finding.path ? `${finding.path}: ${finding.message}` : finding.message, finding.fix ? `Fix: ${finding.fix}` : ""]
+        .filter(Boolean)
+        .join(" ");
+      checks.push({
+        name: finding.id ?? "Conformance warning",
+        status: "unproven",
+        note,
+      });
+    }
+  }
+
+  let rawUnresolvedCheckCount = 0;
   const rawChecks = record.checks ?? record.cases ?? record.results ?? record.conformance;
   if (rawChecks !== undefined) {
     need(Array.isArray(rawChecks), `${label}: checks must be an array`);
@@ -430,6 +507,7 @@ function normalizeConformance(
         const rawName = needString(item.name ?? item.title ?? item.id, `${context}.name`);
         if (projection) {
           const status = projectedCheckStatus(item.status ?? item.result, context);
+          if (isUnresolvedConformanceStatus(status)) rawUnresolvedCheckCount += 1;
           checks.push({
             name: projectedCheckName(rawName, `Check ${index + 1}`),
             status,
@@ -437,37 +515,30 @@ function normalizeConformance(
           });
         } else {
           const status = optionalString(item.status ?? item.result, `${context}.status`) ?? "unproven";
-          need(!/^(?:fail|failed|error)$/iu.test(status), `${context}: conformance check failed: ${rawName}`);
+          need(!FAILED_STATUS.test(status), `${context}: conformance check failed: ${rawName}`);
+          if (isUnresolvedConformanceStatus(status)) rawUnresolvedCheckCount += 1;
           const note = optionalString(item.note ?? item.description, `${context}.note`) ?? "";
           checks.push({ name: rawName, status, ...(note ? { note } : {}) });
         }
       }
     }
   }
-  if (projection) {
-    if (unprovenEntries) {
-      for (const [index, entry] of unprovenEntries.entries()) {
-        const recordEntry = entry as Record<string, unknown>;
-        const id = optionalString(recordEntry.id, `${label}: unproven[${index}].id`);
+
+  if (unprovenEntries) {
+    for (const entry of unprovenEntries) {
+      if (projection) {
         checks.push({
-          name: projectedCheckName(id, `Unproven item ${index + 1}`),
+          name: projectedCheckName(entry.id, `Unproven item ${entry.index + 1}`),
           status: "unproven",
           note: "Reported as an unproven item in the attached conformance report.",
         });
+      } else {
+        const id = entry.id ?? "Unproven check";
+        const note = [entry.path ? `${entry.path}: ${entry.message}` : entry.message, entry.fix ? `Fix: ${entry.fix}` : ""]
+          .filter(Boolean)
+          .join(" ");
+        checks.push({ name: id, status: "unproven", note });
       }
-    }
-  } else if (unprovenEntries && warningFindingChecks === 0) {
-    for (const [index, entry] of unprovenEntries.entries()) {
-      const context = `${label}: unproven[${index}]`;
-      const recordEntry = entry as Record<string, unknown>;
-      const id = optionalString(recordEntry.id, `${context}.id`) ?? "Unproven check";
-      const reason = needString(recordEntry.reason ?? recordEntry.message, `${context}.reason`);
-      const entryPath = optionalString(recordEntry.path, `${context}.path`);
-      const fix = optionalString(recordEntry.fix, `${context}.fix`);
-      const note = [entryPath ? `${entryPath}: ${reason}` : reason, fix ? `Fix: ${fix}` : ""]
-        .filter(Boolean)
-        .join(" ");
-      checks.push({ name: id, status: "unproven", note });
     }
   }
 
@@ -478,9 +549,12 @@ function normalizeConformance(
     rawChecks !== undefined;
   need(hasRecognisedInput, `${label}: conformance file has no checks or report fields`);
 
-  const unprovenChecks = checks.filter((check) => UNPROVEN_STATUS.test(check.status)).length;
+  const unresolvedChecks = checks.filter((check) => isUnresolvedConformanceStatus(check.status)).length;
   if (projection) {
-    const unresolvedCount = Math.max(declaredUnprovenCount, unprovenEntries?.length ?? 0);
+    const unresolvedCount = Math.max(
+      declaredUnprovenCount,
+      (unprovenEntries?.length ?? 0) + rawUnresolvedCheckCount,
+    );
     if (unresolvedCount > 0 || warningFindingChecks > 0) {
       const parts: string[] = [];
       if (unresolvedCount > 0) {
@@ -494,21 +568,21 @@ function normalizeConformance(
         status: "unproven",
         note: `${parts.join(" and ")} remain unresolved; the attached report does not establish full verification.`,
       });
-    } else if (reportOk === true) {
+    } else if (reportOk === true && checks.every((check) => RESOLVED_STATUS.test(check.status))) {
       checks.push({
         name: "Release verification summary",
         status: "pass",
         note: "The attached report is marked ok with no unproven findings or warnings.",
       });
     }
-  } else if (declaredUnprovenCount > 0 || unprovenChecks > 0) {
-    const count = Math.max(declaredUnprovenCount, unprovenChecks);
+  } else if (declaredUnprovenCount > 0 || unresolvedChecks > 0) {
+    const count = Math.max(declaredUnprovenCount, unresolvedChecks);
     checks.push({
       name: "Release verification summary",
       status: "unproven",
       note: `${count} item${count === 1 ? "" : "s"} remain unproven; the attached report does not establish full verification.`,
     });
-  } else if (reportOk === true) {
+  } else if (reportOk === true && checks.every((check) => RESOLVED_STATUS.test(check.status))) {
     checks.push({
       name: "Release verification summary",
       status: "pass",
