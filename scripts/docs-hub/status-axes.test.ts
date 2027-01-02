@@ -3,7 +3,13 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import os from "node:os";
 import path from "node:path";
 import { buildDocsHub } from "../docs-hub.ts";
-import { deriveFeatureAxisFields, parseConformanceReport, parseRuntimeProbe } from "./status-axes.ts";
+import {
+  deriveFeatureAxisFields,
+  parseConformanceReport,
+  parseRuntimeProbe,
+  proofViewFromRecords,
+  renderConformanceSection,
+} from "./status-axes.ts";
 import { parseFacesReport } from "./five-faces.ts";
 import {
   sha256Hex,
@@ -147,7 +153,9 @@ describe("four-axis honesty and five-face map", () => {
     }
     expect(identity).toContain("Intentionally absent");
     expect(identity).toContain("HTTP API");
-    expect(identity).toContain("OpenCode plugin");
+    expect(identity).toContain("<td><strong>Plugin</strong></td>");
+    expect(identity).not.toContain("OpenCode");
+    expect(identity).not.toContain("OpenCode plugin");
 
     const models = site.get("models")!;
     expect(models).toContain("No five-face map is declared in this profile.");
@@ -208,10 +216,109 @@ describe("four-axis honesty and five-face map", () => {
     );
     expect(report.independentProof).toBe(false);
     expect(report.reportOk).toBe(true);
-    expect(report.unprovenCount).toBe(3);
+    expect(report.unprovenCount).toBe(2);
     expect(report.checks.some((check) => check.status === "unproven")).toBe(true);
     expect(parseConformanceReport({ ok: true, unproven: 0, checks: ["T0"] }, "c.json").unprovenCount).toBe(0);
     expect(parseConformanceReport({ ok: false, checks: [{ name: "T0", status: "pass" }] }, "c.json").hasFailure).toBe(true);
+  });
+
+  test("conformance counts clean, warning, mirrored and multiple unproven entries accurately", () => {
+    const clean = parseConformanceReport(
+      {
+        schema: "rebel.conformance/v1",
+        checks: [
+          { name: "T0.manifest", status: "performed", note: "Reported as executed." },
+          {
+            name: "Release verification summary",
+            status: "pass",
+            note: "The attached report is marked ok with no unproven findings or warnings.",
+          },
+        ],
+      },
+      "clean.json",
+    );
+    expect(clean.unprovenCount).toBe(0);
+    expect(renderConformanceSection(clean)).not.toContain("remain unproven");
+
+    const warning = parseConformanceReport(
+      {
+        ok: true,
+        findings: [{ id: "W1", level: "warning", message: "Not recorded." }],
+        checks: ["T0.manifest"],
+      },
+      "warning.json",
+    );
+    expect(warning.unprovenCount).toBe(1);
+    expect(warning.checks.find((check) => check.name === "W1")?.status).toBe("unproven");
+
+    const multiple = parseConformanceReport(
+      {
+        schema: "rebel.conformance/v1",
+        checks: [
+          { name: "A", status: "conditional" },
+          { name: "B", status: "skipped" },
+          { name: "C", status: "pass" },
+        ],
+      },
+      "multiple.json",
+    );
+    expect(multiple.unprovenCount).toBe(2);
+
+    const array = parseConformanceReport(
+      {
+        ok: true,
+        unproven: [
+          { id: "U1", reason: "First case not proven." },
+          { id: "U2", message: "Second case not proven.", path: "capabilities.methods.publish", fix: "Record it." },
+        ],
+        checks: ["T0.manifest"],
+      },
+      "array.json",
+    );
+    expect(array.unprovenCount).toBe(2);
+    expect(array.checks.map((check) => check.name)).toContain("U1");
+    expect(array.checks.map((check) => check.name)).toContain("U2");
+    expect(array.checks.find((check) => check.name === "U2")?.note).toContain("capabilities.methods.publish");
+    expect(array.checks.find((check) => check.name === "U2")?.note).toContain("Record it.");
+
+    const mirrored = parseConformanceReport(
+      {
+        ok: true,
+        unproven: [{ id: "T1.replay-safe", reason: "Publish case was not proven." }],
+        findings: [
+          { id: "T1.replay-safe", level: "warning", message: "Publish case was not proven." },
+        ],
+        checks: [],
+      },
+      "mirrored.json",
+    );
+    expect(mirrored.unprovenCount).toBe(1);
+    expect(mirrored.checks.filter((check) => check.name === "T1.replay-safe")).toHaveLength(1);
+
+    expect(() =>
+      parseConformanceReport({ ok: true, unproven: [{ id: "U1" }], checks: [] }, "bad-array.json"),
+    ).toThrow(/reason or message/iu);
+  });
+
+  test("rejected proof records take precedence over verified and not-proof records", () => {
+    const record = (status: "verified" | "rejected" | "not-proof" | "unverified") => ({
+      source: "record",
+      status,
+      detail: "detail",
+    });
+    expect(proofViewFromRecords([record("verified"), record("rejected")])).toMatchObject({
+      verified: false,
+      state: "rejected",
+      label: "Rejected",
+    });
+    expect(proofViewFromRecords([record("not-proof"), record("rejected")])).toMatchObject({
+      verified: false,
+      state: "rejected",
+    });
+    expect(proofViewFromRecords([record("verified"), record("not-proof")])).toMatchObject({
+      verified: true,
+      state: "verified",
+    });
   });
 
   test("producer runtime probes and inline runtime fields never ground observed availability", () => {
@@ -353,6 +460,12 @@ describe("four-axis honesty and five-face map", () => {
         label: true,
       });
     }
+    for (const field of ["as_of_seq", "tier"] as const) {
+      const missing = trustWith((trust) => {
+        delete trust.attestations[0].features[0][field];
+      });
+      expect(() => build(privateProfile(), fixtures, missing)).toThrow(/invalid (?:as_of_seq|tier)/iu);
+    }
   });
 
   test("tampered evidence files and strict exporter schema violations stay unverified", () => {
@@ -410,7 +523,7 @@ describe("four-axis honesty and five-face map", () => {
     expect(row).toContain('data-proof="none"');
   });
 
-  test("public-builder never reads or renders sensitive proof and runtime details", () => {
+  test("public-builder never reads sensitive details or names internal proof tools", () => {
     const input = inputCopy();
     const evidencePath = path.join(input, "identity.evidence.json");
     writeFileSync(
@@ -436,10 +549,50 @@ describe("four-axis honesty and five-face map", () => {
     expect(combined).not.toContain("Independently verified proof records");
     expect(combined).not.toContain("2027-01-02T12:00:00Z");
     expect(combined).not.toContain("GET /v1/features (auth: none)");
+    expect(combined.toLowerCase()).not.toContain("bloodproof");
+    expect(combined.toLowerCase()).not.toContain("evals");
+    expect(combined).not.toContain("OpenCode");
     const row = rowFor(site.get("matrix")!, "feature/identity/IDN-F-001");
     expect(row).toContain('data-proof="none"');
     expect(row).toContain('data-runtime="unknown"');
     expect(row).not.toContain("proof-verified");
+  });
+
+  test("standalone exporter input stays unverified unless operator trust explicitly binds features", () => {
+    const input = inputCopy();
+    const baseSummary = JSON.parse(
+      readFileSync(path.join(fixtures, "identity.evidence.json"), "utf8"),
+    ).records[0].summary;
+    const evidencePath = path.join(input, "identity.evidence.json");
+    writeFileSync(evidencePath, `${JSON.stringify(baseSummary, null, 2)}\n`);
+
+    const noTrust = build(privateProfile(), input);
+    const noTrustRow = rowFor(noTrust.get("matrix")!, "feature/identity/IDN-F-001");
+    expect(noTrustRow).not.toContain("proof-verified");
+    expect(noTrustRow).toContain('data-proof="none"');
+    expect(noTrustRow).toContain("Not verified");
+    const noTrustPage = noTrust.get("identity")!;
+    expect(noTrustPage).toContain("operator trust attestation");
+    expect(noTrustPage).not.toContain("Trusted acceptance record");
+
+    const trust = JSON.parse(readFileSync(trustFixture, "utf8"));
+    trust.attestations[0].sha256 = sha256Hex(readFileSync(evidencePath));
+    const trustPath = path.join(tempDir("docs-hub-trust-"), "standalone.json");
+    writeFileSync(trustPath, JSON.stringify(trust));
+    const trusted = build(privateProfile(), input, trustPath);
+    const trustedRow = rowFor(trusted.get("matrix")!, "feature/identity/IDN-F-001");
+    expect(trustedRow).toContain('data-proof="verified"');
+    expect(trustedRow).toContain("Trusted acceptance record");
+    expect(trustedRow).toContain("features IDN-F-001");
+
+    const wrongBinding = structuredClone(trust);
+    wrongBinding.attestations[0].features[0].commit_sha = "9".repeat(40);
+    const wrongPath = path.join(tempDir("docs-hub-trust-"), "standalone-wrong.json");
+    writeFileSync(wrongPath, JSON.stringify(wrongBinding));
+    const wrong = build(privateProfile(), input, wrongPath);
+    const wrongRow = rowFor(wrong.get("matrix")!, "feature/identity/IDN-F-001");
+    expect(wrongRow).not.toContain("proof-verified");
+    expect(wrong.get("identity")!).toContain("No operator trust feature binding explicitly matches");
   });
 
   test("runtime probe trust fails closed on file hash, edition and service mismatch", () => {

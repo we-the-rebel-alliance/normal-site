@@ -326,11 +326,11 @@ export function proofViewFromRecords(records: readonly ProofRecordView[]): Proof
   if (records.length === 0) {
     return { verified: false, state: "none", label: "Not verified", records };
   }
+  if (records.some((record) => record.status === "rejected")) {
+    return { verified: false, state: "rejected", label: "Rejected", records };
+  }
   if (records.some((record) => record.status === "verified")) {
     return { verified: true, state: "verified", label: "Verified", records };
-  }
-  if (records.every((record) => record.status === "rejected")) {
-    return { verified: false, state: "rejected", label: "Rejected", records };
   }
   return { verified: false, state: "unverified", label: "Not verified", records };
 }
@@ -625,22 +625,38 @@ const EVIDENCE_WRAPPER_KEYS = new Set([
   "summary",
 ]);
 
+interface VerifiedBloodproofEntry {
+  readonly view: ProofRecordView;
+  readonly featureIds: readonly string[];
+}
+
+function unverifiedBloodproof(detail: string, featureIds: readonly string[]): VerifiedBloodproofEntry {
+  return {
+    view: { source: "Bloodproof record", status: "unverified", detail },
+    featureIds,
+  };
+}
+
+/**
+ * Verify one evidence record against an operator trust input.
+ *
+ * The genuine exporter summary has no feature IDs. A bare direct summary is
+ * therefore unverified even with matching file/subject/edition trust unless
+ * the operator trust attestation explicitly binds a feature to this exact
+ * summary. A wrapper may name features, but still requires those exact trust
+ * bindings (file hash, subject, edition, commit, tree, sequence and tier).
+ */
 function verifyBloodproofEntry(
   entry: Record<string, unknown>,
   context: string,
-  featureIds: readonly string[],
-  appliesToAll: boolean,
+  wrapperFeatureIds: readonly string[],
   options: EvidenceReportOptions,
-): ProofRecordView {
+): VerifiedBloodproofEntry {
   const hasSummary = Object.prototype.hasOwnProperty.call(entry, "summary");
   if (hasSummary) {
     for (const key of Object.keys(entry)) {
       if (!EVIDENCE_WRAPPER_KEYS.has(key)) {
-        return {
-          source: "Bloodproof record",
-          status: "unverified",
-          detail: `Unsupported evidence record field ${key}.`,
-        };
+        return unverifiedBloodproof(`Unsupported evidence record field ${key}.`, wrapperFeatureIds);
       }
     }
   } else if (
@@ -648,62 +664,52 @@ function verifyBloodproofEntry(
       (key) => Object.prototype.hasOwnProperty.call(entry, key),
     )
   ) {
-    return {
-      source: "Bloodproof record",
-      status: "unverified",
-      detail: "Evidence records with a feature target must wrap the exporter summary in summary.",
-    };
+    return unverifiedBloodproof(
+      "Evidence records with a feature target must wrap the exporter summary in summary.",
+      wrapperFeatureIds,
+    );
   }
   const summaryRaw = hasSummary ? entry.summary : entry;
   const validation = validateBloodproofSummary(summaryRaw, context);
   if (!validation.ok) {
-    return {
-      source: "Bloodproof record",
-      status: "unverified",
-      detail: `The bloodproof summary is not trusted: ${validation.reason}`,
-    };
+    return unverifiedBloodproof(`The bloodproof summary is not trusted: ${validation.reason}`, wrapperFeatureIds);
   }
   const summary = validation.summary;
   if (summary.acceptance_verdict === "rejected") {
     return {
-      source: "Bloodproof record",
-      status: "rejected",
-      detail: "The bloodproof summary reports a rejected verdict.",
+      view: {
+        source: "Bloodproof record",
+        status: "rejected",
+        detail: "The bloodproof summary reports a rejected verdict.",
+      },
+      featureIds: wrapperFeatureIds,
     };
   }
   if (summary.acceptance_verdict !== "accepted") {
-    return {
-      source: "Bloodproof record",
-      status: "unverified",
-      detail: "The bloodproof summary reports an unverified verdict.",
-    };
-  }
-  if (appliesToAll || featureIds.length === 0) {
-    return {
-      source: "Bloodproof record",
-      status: "unverified",
-      detail: "Accepted bloodproof evidence must bind at least one explicit feature in the operator trust input.",
-    };
+    return unverifiedBloodproof("The bloodproof summary reports an unverified verdict.", wrapperFeatureIds);
   }
   const match = matchBloodproofTrust(summary, {
     productId: options.productId,
     edition: options.edition,
     evidenceFile: options.evidenceFile,
     evidenceSha256: options.evidenceSha256,
-    featureIds,
+    ...(wrapperFeatureIds.length > 0 ? { featureIds: wrapperFeatureIds } : {}),
     trust: options.trust,
   });
   if (!match.ok) {
-    return {
-      source: "Bloodproof record",
-      status: "unverified",
-      detail: match.reason ?? "The bloodproof evidence is not bound by the operator trust input.",
-    };
+    return unverifiedBloodproof(
+      match.reason ?? "The bloodproof evidence is not bound by the operator trust input.",
+      wrapperFeatureIds,
+    );
   }
+  const boundFeatureIds = match.featureIds ?? wrapperFeatureIds;
   return {
-    source: "Bloodproof acceptance record",
-    status: "verified",
-    detail: `Trusted acceptance record (subject ${summary.subject}, edition ${options.edition}, features ${featureIds.join(", ")}, commit ${summary.commit_sha}, tree ${summary.tree_oid}, sequence ${summary.as_of_seq}, tier ${summary.tier}).`,
+    view: {
+      source: "Bloodproof acceptance record",
+      status: "verified",
+      detail: `Trusted acceptance record (subject ${summary.subject}, edition ${options.edition}, features ${boundFeatureIds.join(", ")}, commit ${summary.commit_sha}, tree ${summary.tree_oid}, sequence ${summary.as_of_seq}, tier ${summary.tier}).`,
+    },
+    featureIds: boundFeatureIds,
   };
 }
 
@@ -756,10 +762,15 @@ export function parseEvidenceReport(
         },
       };
     }
-    const view = looksLikeBloodproof(entry)
-      ? verifyBloodproofEntry(entry, context, featureIds, appliesToAll, effectiveOptions)
-      : classifyProofRecord(entry, context);
-    return { featureIds, appliesToAll, view };
+    if (looksLikeBloodproof(entry)) {
+      const verified = verifyBloodproofEntry(entry, context, featureIds, effectiveOptions);
+      return {
+        featureIds: verified.featureIds,
+        appliesToAll: false,
+        view: verified.view,
+      };
+    }
+    return { featureIds, appliesToAll, view: classifyProofRecord(entry, context) };
   });
   return { ...(schema ? { schema } : {}), records };
 }
@@ -857,7 +868,15 @@ export interface ConformanceReport {
   readonly independentProof: false;
 }
 
-/** Parse a conformance report, keeping unproven and failed checks visible. */
+/**
+ * Parse a conformance report, keeping unproven and failed checks visible.
+ *
+ * Direct raw plugin report shapes are accepted here, including a non-negative
+ * `unproven` count or an `unproven` array whose entries carry a reason or
+ * message. Array entries are never silently dropped: each becomes a visible
+ * unproven check, matching the normalised conformance route used by the
+ * offline release-inputs adapter.
+ */
 export function parseConformanceReport(value: unknown, file: string): ConformanceReport {
   const checks: ConformanceCheckView[] = [];
   let reportOk: boolean | undefined;
@@ -889,12 +908,32 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
       reportOk = value.ok;
       if (value.ok === false) hasFailure = true;
     }
+    let unprovenEntries: Array<{ readonly name: string; readonly note: string }> = [];
     if (value.unproven !== undefined) {
-      need(
-        typeof value.unproven === "number" && Number.isInteger(value.unproven) && value.unproven >= 0,
-        `${file}: unproven must be a non-negative integer`,
-      );
-      declaredUnproven = value.unproven;
+      if (typeof value.unproven === "number") {
+        need(
+          Number.isInteger(value.unproven) && value.unproven >= 0,
+          `${file}: unproven must be a non-negative integer or an array`,
+        );
+        declaredUnproven = value.unproven;
+      } else if (Array.isArray(value.unproven)) {
+        declaredUnproven = value.unproven.length;
+        unprovenEntries = value.unproven.map((entry, index) => {
+          const context = `${file}.unproven[${index}]`;
+          need(isRecord(entry), `${context}: unproven entry must be an object`);
+          const reason = optionalString(entry.reason ?? entry.message, `${context}.reason`);
+          need(reason !== undefined, `${context}: unproven entry needs a reason or message`);
+          const id = optionalString(entry.id, `${context}.id`) ?? "Unproven check";
+          const entryPath = optionalString(entry.path, `${context}.path`);
+          const fix = optionalString(entry.fix, `${context}.fix`);
+          const note = [entryPath ? `${entryPath}: ${reason}` : reason, fix ? `Fix: ${fix}` : ""]
+            .filter(Boolean)
+            .join(" ");
+          return { name: id, note };
+        });
+      } else {
+        throw new Error(`${file}: unproven must be a non-negative integer or an array`);
+      }
     }
     if (value.findings !== undefined) {
       need(Array.isArray(value.findings), `${file}: findings must be an array`);
@@ -935,11 +974,18 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
         addCheck(name, status, note);
       }
     }
+    for (const entry of unprovenEntries) {
+      if (!checks.some((check) => check.name === entry.name && UNPROVEN_STATUS.test(check.status))) {
+        addCheck(entry.name, "unproven", entry.note);
+      }
+    }
     if (declaredUnproven > 0 && !checks.some((check) => /^(?:release )?verification summary$/iu.test(check.name))) {
+      const visibleUnproven = checks.filter((check) => UNPROVEN_STATUS.test(check.status)).length;
+      const summaryCount = Math.max(declaredUnproven, visibleUnproven);
       addCheck(
         "Release verification summary",
         "unproven",
-        `${declaredUnproven} item${declaredUnproven === 1 ? "" : "s"} remain unproven; the attached report does not establish independent proof.`,
+        `${summaryCount} item${summaryCount === 1 ? "" : "s"} remain unproven; the attached report does not establish independent proof.`,
       );
     }
     if (reportOk === false && checks.length === 0) {
@@ -951,17 +997,14 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
 
   const summaryChecks = checks.filter((check) => /^(?:release )?verification summary$/iu.test(check.name));
   const reportedItems = summaryChecks
+    .filter((check) => UNPROVEN_STATUS.test(check.status))
     .map((check) => /(\d+) item/iu.exec(check.note)?.[1])
     .filter((value): value is string => value !== undefined)
     .map((value) => Number.parseInt(value, 10));
   const nonSummaryUnproven = checks.filter(
     (check) => UNPROVEN_STATUS.test(check.status) && !/^(?:release )?verification summary$/iu.test(check.name),
   ).length;
-  const unprovenCount = Math.max(
-    declaredUnproven + nonSummaryUnproven,
-    ...reportedItems,
-    summaryChecks.length > 0 && nonSummaryUnproven === 0 && declaredUnproven === 0 ? 1 : 0,
-  );
+  const unprovenCount = Math.max(declaredUnproven, nonSummaryUnproven, ...reportedItems);
   return {
     checks,
     ...(reportOk !== undefined ? { reportOk } : {}),
@@ -1039,7 +1082,7 @@ export function renderAxisLegendHtml(): string {
   return `<ul class="axis-legend">
     <li data-axis="lifecycle"><strong>Code lifecycle</strong>: Active, Skeleton, Experimental, Deprecated or Removed.</li>
     <li data-axis="release"><strong>Release availability</strong>: Released, Limited or Conditional; Unknown when no release availability is declared.</li>
-    <li data-axis="proof"><strong>Independently verified proof</strong>: a bloodproof acceptance record or an evals scorecard. Self-attested gates, witnesses, unsigned runs and conformance reports are not proof.</li>
+    <li data-axis="proof"><strong>Independently verified proof</strong>: an operator-trusted proof record validated against the strict provenance schema. Self-attested gates, witnesses, unsigned runs, conformance reports and unverified scorecards are not proof.</li>
     <li data-axis="runtime"><strong>Live runtime capability</strong>: Unknown unless grounded by a recorded capability probe such as GET /v1/features, which may use a service-specific path and authentication.</li>
   </ul>`;
 }
@@ -1122,7 +1165,7 @@ export function renderProofEvidenceSection(evidence: EvidenceReport | undefined)
     })
     .join("\n");
   return `<section class="section" id="proof-records">
-  <div class="section-head"><h2>Independently verified proof records</h2><p>Only a bloodproof acceptance record or an evals scorecard can establish independent proof. Other records remain Not verified.</p></div>
+  <div class="section-head"><h2>Independently verified proof records</h2><p>Only an operator-trusted proof record validated against the strict provenance schema can establish independent proof. Other records remain Not verified.</p></div>
   <div class="table-wrap"><table class="data-table proof-table"><thead><tr><th>Scope</th><th>Record</th><th>Proof status</th><th>Detail</th></tr></thead><tbody>
     ${rows}
   </tbody></table></div>
@@ -1153,7 +1196,7 @@ export function renderConformanceSection(report: ConformanceReport | undefined):
     .join("\n");
   return `<section class="section" id="conformance">
   <div class="section-head"><h2>Conformance report</h2></div>
-  <p class="notice">A conformance report is not independent proof. Independent proof requires a bloodproof acceptance record or an evals scorecard.</p>
+  <p class="notice">A conformance report is not independent proof. Independent proof requires an operator-trusted proof record.</p>
   ${notices.length > 0 ? `<p class="notice notice-warn">${escapeHtml(notices.join(" "))}</p>` : ""}
   <div class="table-wrap"><table class="data-table"><thead><tr><th>Check</th><th>Report status</th><th>Note</th></tr></thead><tbody>
     ${rows}

@@ -31,8 +31,8 @@ export interface EvidenceTrustFeatureBinding {
   readonly feature: string;
   readonly commitSha: string;
   readonly treeOid: string;
-  readonly asOfSeq?: number;
-  readonly tier?: number;
+  readonly asOfSeq: number;
+  readonly tier: number;
 }
 
 export interface EvidenceTrustAttestation {
@@ -69,6 +69,7 @@ export interface TrustMatch {
   readonly reason?: string;
   readonly attestation?: EvidenceTrustAttestation;
   readonly featureBinding?: EvidenceTrustFeatureBinding;
+  readonly featureIds?: readonly string[];
 }
 
 const SUMMARY_REQUIRED = [
@@ -255,11 +256,11 @@ function validateFeatureBinding(raw: unknown, label: string): EvidenceTrustFeatu
   if (!isScalarString(raw.feature)) throw new Error(`${label}: missing feature`);
   if (!isNonZeroOid(raw.commit_sha)) throw new Error(`${label}: invalid commit_sha`);
   if (!isNonZeroOid(raw.tree_oid)) throw new Error(`${label}: invalid tree_oid`);
-  if (raw.as_of_seq !== undefined && !isNonNegativeInteger(raw.as_of_seq)) {
+  if (!Object.prototype.hasOwnProperty.call(raw, "as_of_seq") || !isNonNegativeInteger(raw.as_of_seq)) {
     throw new Error(`${label}: invalid as_of_seq`);
   }
   if (
-    raw.tier !== undefined &&
+    !Object.prototype.hasOwnProperty.call(raw, "tier") ||
     !(typeof raw.tier === "number" && Number.isInteger(raw.tier) && raw.tier >= 1 && raw.tier <= 3)
   ) {
     throw new Error(`${label}: invalid tier`);
@@ -268,8 +269,8 @@ function validateFeatureBinding(raw: unknown, label: string): EvidenceTrustFeatu
     feature: raw.feature,
     commitSha: raw.commit_sha,
     treeOid: raw.tree_oid,
-    ...(raw.as_of_seq !== undefined ? { asOfSeq: raw.as_of_seq } : {}),
-    ...(raw.tier !== undefined ? { tier: raw.tier } : {}),
+    asOfSeq: raw.as_of_seq,
+    tier: raw.tier,
   };
 }
 
@@ -353,20 +354,25 @@ export interface BloodproofBindingContext {
   readonly edition: string;
   readonly evidenceFile: string;
   readonly evidenceSha256: string;
-  readonly featureIds: readonly string[];
+  /** Wrapper feature IDs when present. A standalone exporter summary has none. */
+  readonly featureIds?: readonly string[];
   readonly trust?: EvidenceTrust;
 }
 
-/** Bind an accepted exporter summary to the exact operator trust input, file, subject, edition, feature and commit. */
+/**
+ * Bind an accepted exporter summary to the exact operator trust input, file,
+ * subject, edition, feature, commit, tree, sequence and tier.
+ *
+ * The standalone exporter schema has no feature IDs. Direct input is therefore
+ * verified only when the operator trust attestation explicitly binds each
+ * feature to this exact summary; producer JSON alone never verifies anything.
+ */
 export function matchBloodproofTrust(
   summary: BloodproofEvidenceSummary,
   context: BloodproofBindingContext,
 ): TrustMatch {
   if (!context.trust) {
     return { ok: false, reason: "Accepted bloodproof evidence requires an operator trust attestation." };
-  }
-  if (context.featureIds.length === 0) {
-    return { ok: false, reason: "Trusted bloodproof evidence must bind at least one feature." };
   }
   const file = normalizeRelativeFile(context.evidenceFile);
   const attestation = context.trust.attestations.find(
@@ -382,27 +388,53 @@ export function matchBloodproofTrust(
   if (attestation.edition !== context.edition) {
     return { ok: false, reason: "The selected product edition does not match the operator trust attestation." };
   }
-  let matchedBinding: EvidenceTrustFeatureBinding | undefined;
-  for (const featureId of context.featureIds) {
-    const binding = attestation.features.find((entry) => entry.feature === featureId);
-    if (!binding) {
-      return { ok: false, reason: `No operator trust feature binding exists for ${featureId}.` };
-    }
+  const exactBinding = (binding: EvidenceTrustFeatureBinding, featureId: string): string | undefined => {
     if (binding.commitSha !== summary.commit_sha) {
-      return { ok: false, reason: `The evidence commit does not match the operator trust binding for ${featureId}.` };
+      return `The evidence commit does not match the operator trust binding for ${featureId}.`;
     }
     if (binding.treeOid !== summary.tree_oid) {
-      return { ok: false, reason: `The evidence tree does not match the operator trust binding for ${featureId}.` };
+      return `The evidence tree does not match the operator trust binding for ${featureId}.`;
     }
-    if (binding.asOfSeq !== undefined && binding.asOfSeq !== summary.as_of_seq) {
-      return { ok: false, reason: `The evidence sequence does not match the operator trust binding for ${featureId}.` };
+    if (binding.asOfSeq !== summary.as_of_seq) {
+      return `The evidence sequence does not match the operator trust binding for ${featureId}.`;
     }
-    if (binding.tier !== undefined && binding.tier !== summary.tier) {
-      return { ok: false, reason: `The evidence tier does not match the operator trust binding for ${featureId}.` };
+    if (binding.tier !== summary.tier) {
+      return `The evidence tier does not match the operator trust binding for ${featureId}.`;
     }
-    matchedBinding = binding;
+    return undefined;
+  };
+  const wrapperFeatureIds = context.featureIds ?? [];
+  if (wrapperFeatureIds.length > 0) {
+    let matchedBinding: EvidenceTrustFeatureBinding | undefined;
+    for (const featureId of wrapperFeatureIds) {
+      const binding = attestation.features.find((entry) => entry.feature === featureId);
+      if (!binding) {
+        return { ok: false, reason: `No operator trust feature binding exists for ${featureId}.` };
+      }
+      const mismatch = exactBinding(binding, featureId);
+      if (mismatch) return { ok: false, reason: mismatch };
+      matchedBinding = binding;
+    }
+    return {
+      ok: true,
+      attestation,
+      ...(matchedBinding ? { featureBinding: matchedBinding } : {}),
+      featureIds: wrapperFeatureIds,
+    };
   }
-  return { ok: true, attestation, ...(matchedBinding ? { featureBinding: matchedBinding } : {}) };
+  const matchedBindings = attestation.features.filter((binding) => exactBinding(binding, binding.feature) === undefined);
+  if (matchedBindings.length === 0) {
+    return {
+      ok: false,
+      reason: "No operator trust feature binding explicitly matches this standalone exporter summary.",
+    };
+  }
+  return {
+    ok: true,
+    attestation,
+    featureBinding: matchedBindings[0]!,
+    featureIds: matchedBindings.map((binding) => binding.feature),
+  };
 }
 
 /** Return whether an operator trust attestation pins the exact runtime probe file. */

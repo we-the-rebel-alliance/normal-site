@@ -11,7 +11,7 @@ export const FACE_LABELS: Readonly<Record<FaceName, string>> = {
   sdk: "SDK",
   cli: "CLI",
   mcp: "MCP server",
-  plugin: "OpenCode plugin",
+  plugin: "Plugin",
 };
 
 export const FACE_DISPOSITION_LABELS: Readonly<Record<FaceDisposition, string>> = {
@@ -163,6 +163,12 @@ function slug(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "") || "item";
 }
 
+function neutralFaceNote(note: string): string {
+  return note
+    .replace(/\bOpenCode\s+plugin\b/giu, "Plugin")
+    .replace(/\bOpenCode\b/giu, "Plugin");
+}
+
 export function renderFiveFaceMap(map: FiveFaceMap): string {
   const rows = map.faces
     .map(
@@ -170,7 +176,7 @@ export function renderFiveFaceMap(map: FiveFaceMap): string {
         `<tr data-face="${escapeHtml(entry.face)}" data-disposition="${escapeHtml(entry.disposition)}">
       <td><strong>${escapeHtml(entry.label)}</strong></td>
       <td><span class="badge face-${escapeHtml(slug(entry.disposition))}">${escapeHtml(entry.dispositionLabel)}</span></td>
-      <td>${escapeHtml(entry.note)}</td>
+      <td>${escapeHtml(neutralFaceNote(entry.note))}</td>
     </tr>`,
     )
     .join("\n    ");
