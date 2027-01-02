@@ -29,6 +29,14 @@ bun run release -- --tag v0.0.0-beta --repository we-the-rebel-alliance/normal-s
 - Normal Mercury dark and light colour tokens with instant hover transitions.
 - Tagged releases publish a deterministic `normal-site.tar`, `release.json`, and `SHA256SUMS` consumed by `we-the-rebel-alliance/normal-deploy`. Tags ending in `-beta` publish as GitHub prereleases.
 
+## Optional docs hub
+
+The brand-neutral docs hub builds a white-label static site from an explicit profile and producer inputs for one of three audiences: `customer`, `public-builder` or `private-engineering`. The customer projection renders only explicitly approved outcomes, setup, examples and limitations, and fails closed on missing approval, unknown fields, evidence strings and other audience inputs. See [docs-hub/README.md](docs-hub/README.md) for the schemas, output routes, safety rules and limitations. The base site build and release job do not read docs hub inputs or publish its output.
+
+~~~sh
+bun run scripts/docs-hub.ts PROFILE.json INPUTS NEW_OUTPUT
+~~~
+
 ## Optional release guides
 
 The offline compiler takes an explicit profile and a set of producer files. The default site build and public release job have no access to these files. Keep non-public inputs and previews outside this repository. Run the compiler in the consuming environment.

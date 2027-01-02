@@ -1,0 +1,39 @@
+{
+  "schema": "rebel.docs-profile/v1",
+  "audience": "customer",
+  "brand": {
+    "id": "acme",
+    "name": "Acme Agent Cloud",
+    "domain": "docs.acme.invalid",
+    "docsUrl": "https://docs.acme.invalid",
+    "tagline": "Approved customer guide for Acme Agent Cloud.",
+    "accentHex": "#0f766e",
+    "logoText": "Acme",
+    "supportUrl": "https://support.acme.invalid",
+    "themeCss": "acme-theme.css"
+  },
+  "products": [
+    {
+      "id": "identity",
+      "name": "Identity",
+      "kind": "service",
+      "tag": "v0.0.12",
+      "visibility": "public",
+      "summary": "Sign in, manage workspaces and verify access for a small team.",
+      "customer": {
+        "file": "identity.customer.json"
+      }
+    },
+    {
+      "id": "models",
+      "name": "Models",
+      "kind": "service",
+      "tag": "v0.0.22",
+      "visibility": "public",
+      "summary": "Call approved language models through one endpoint and one key.",
+      "customer": {
+        "file": "models.customer.json"
+      }
+    }
+  ]
+}

@@ -14,7 +14,6 @@ import {
 import type {
   BrandProfile,
   CapabilityView,
-  ConformanceView,
   CookbookView,
   FeatureRow,
   LinkedFeature,
@@ -22,6 +21,15 @@ import type {
   LoadedSite,
   LoadedSpec,
 } from "./profile.ts";
+import {
+  renderAxisHeaderHtml,
+  renderAxisLegendHtml,
+  renderConformanceSection,
+  renderFeatureAxisCells,
+  renderProofEvidenceSection,
+  renderRuntimeProbePanel,
+} from "./status-axes.ts";
+import { renderFiveFaceMap } from "./five-faces.ts";
 
 export const ROOT = path.resolve(import.meta.dir, "..", "..");
 const MULTI_SEP = "\u001f";
@@ -538,29 +546,6 @@ function renderOperation(
 </details>`;
 }
 
-function featureVerificationHtml(feature: FeatureRow, showGate: boolean): string {
-  const parts: string[] = [];
-  if (showGate && feature.gate) parts.push(`<code class="gate">${escapeHtml(feature.gate)}</code>`);
-  if (feature.witnesses.length > 0) {
-    const items = feature.witnesses
-      .map((witness) => {
-        if (typeof witness === "string") return `<li><code>${escapeHtml(witness)}</code></li>`;
-        if (witness && typeof witness === "object" && !Array.isArray(witness)) {
-          const record = witness as Record<string, unknown>;
-          const path = typeof record.path === "string" ? record.path : "";
-          const literal = typeof record.literal === "string" ? record.literal : typeof record.symbol === "string" ? record.symbol : "";
-          const detail = [path, literal].filter(Boolean).map((item) => escapeHtml(item)).join(": ");
-          return `<li>${detail || escapeHtml(JSON.stringify(witness))}</li>`;
-        }
-        return `<li><code>${escapeHtml(String(witness))}</code></li>`;
-      })
-      .join("");
-    parts.push(`<details class="witnesses"><summary>${plural(feature.witnesses.length, "witness", "witnesses")}</summary><ul>${items}</ul></details>`);
-  }
-  if (parts.length === 0) return '<span class="muted">Not published</span>';
-  return parts.join(" ");
-}
-
 function featureLifecycleExtras(feature: FeatureRow): string {
   const extras: string[] = [];
   if (feature.path) extras.push(`Source path: ${feature.path}`);
@@ -588,7 +573,10 @@ function renderFeatureRows(
         feature.title,
         feature.domain,
         feature.domainTitle,
-        feature.status,
+        feature.lifecycle,
+        feature.releaseAvailability,
+        feature.proof.label,
+        feature.runtime.label,
         feature.modes.join(" "),
         feature.notes,
         showGate ? feature.gate ?? "" : "",
@@ -611,13 +599,12 @@ function renderFeatureRows(
       const productCell = linkProduct
         ? `<a href="/products/${escapeHtml(feature.productId)}/">${escapeHtml(productName)}</a>`
         : escapeHtml(productName);
-      return `<tr id="${escapeHtml(anchorFor(feature.productId, feature.id))}" class="feature-row" data-filter-item data-feature-row data-product="${escapeHtml(feature.productId)}" data-status="${escapeHtml(feature.status)}" data-modes="${escapeHtml(feature.modes.join(MULTI_SEP))}" data-domain="${escapeHtml(feature.domain)}" data-search="${escapeHtml(search)}">
+      return `<tr id="${escapeHtml(anchorFor(feature.productId, feature.id))}" class="feature-row" data-filter-item data-feature-row data-product="${escapeHtml(feature.productId)}" data-status="${escapeHtml(feature.lifecycle)}" data-lifecycle="${escapeHtml(feature.lifecycle)}" data-release="${escapeHtml(feature.releaseAvailability)}" data-proof="${escapeHtml(feature.proof.state)}" data-runtime="${escapeHtml(feature.runtime.state)}" data-modes="${escapeHtml(feature.modes.join(MULTI_SEP))}" data-domain="${escapeHtml(feature.domain)}" data-search="${escapeHtml(search)}">
   <td class="col-product">${productCell}<div class="feature-id">${escapeHtml(feature.id)}</div></td>
   <td class="col-feature"><div class="feature-title">${escapeHtml(feature.title)}</div><div class="feature-domain">${escapeHtml(feature.domainTitle)}</div>${feature.notes ? `<p class="feature-notes">${escapeHtml(feature.notes)}</p>` : ""}${featureLifecycleExtras(feature)}</td>
-  <td data-axis="status"><span class="badge status-${slug(feature.status)}">${escapeHtml(feature.status)}</span></td>
+  ${renderFeatureAxisCells(feature, showGate)}
   <td data-axis="modes">${feature.modes.map((mode) => `<span class="badge">${escapeHtml(mode)}</span>`).join(" ")}</td>
   <td data-axis="contract">${apiLinks}${unresolvedHtml}</td>
-  <td data-axis="verification">${featureVerificationHtml(feature, showGate)}</td>
 </tr>`;
     })
     .join("\n");
@@ -687,12 +674,19 @@ function renderShell(site: LoadedSite, page: { title: string; description: strin
   const brand = site.profile.brand;
   const canonical = `${brand.docsUrl}${page.canonicalPath === "/" ? "/" : page.canonicalPath}`;
   const logo = brand.logoText || brand.name;
-  const navItems: ReadonlyArray<{ readonly href: string; readonly label: string; readonly key: string }> = [
-    { href: "/", label: "Overview", key: "home" },
-    { href: "/operations/", label: "Operations", key: "operations" },
-    { href: "/matrix/", label: "Feature matrix", key: "matrix" },
-    { href: "/llms.txt", label: "llms.txt", key: "llms" },
-  ];
+  const isCustomer = site.profile.audience === "customer";
+  const navItems: ReadonlyArray<{ readonly href: string; readonly label: string; readonly key: string }> = isCustomer
+    ? [
+        { href: "/", label: "Overview", key: "home" },
+        { href: "/limitations/", label: "Limitations", key: "limitations" },
+        { href: "/llms.txt", label: "llms.txt", key: "llms" },
+      ]
+    : [
+        { href: "/", label: "Overview", key: "home" },
+        { href: "/operations/", label: "Operations", key: "operations" },
+        { href: "/matrix/", label: "Feature matrix", key: "matrix" },
+        { href: "/llms.txt", label: "llms.txt", key: "llms" },
+      ];
   const nav = navItems
     .map((item) => `<a href="${item.href}"${item.key === page.active ? ' aria-current="page"' : ""}>${escapeHtml(item.label)}</a>`)
     .join("\n        ");
@@ -711,7 +705,7 @@ function renderShell(site: LoadedSite, page: { title: string; description: strin
   <link rel="preload" href="/assets/fonts/InterVariable-Latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/OpenMono-Regular-Latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/hub.css">
-  <link rel="stylesheet" href="/assets/brand.css">
+  <link rel="stylesheet" href="/assets/brand.css">${isCustomer ? `\n  <link rel="stylesheet" href="/assets/customer.css">` : ""}
   <script src="/assets/theme.js"></script>
   <script src="/assets/hub.js" defer></script>
 </head>
@@ -739,12 +733,16 @@ ${page.body}
       <span>${escapeHtml(brand.domain)}</span>
     </div>
     <div class="footer-links">
-      <a href="/">Overview</a>
+      ${isCustomer
+        ? `<a href="/">Overview</a>
+      <a href="/limitations/">Limitations</a>
+      <a href="/llms.txt">llms.txt</a>`
+        : `<a href="/">Overview</a>
       <a href="/operations/">Operations</a>
       <a href="/matrix/">Feature matrix</a>
       <a href="/llms.txt">llms.txt</a>
       <a href="/downloads/api.csv">api.csv</a>
-      <a href="/downloads/features.csv">features.csv</a>
+      <a href="/downloads/features.csv">features.csv</a>`}
     </div>
   </footer>
 </body>
@@ -911,19 +909,14 @@ function renderMatrixPage(site: LoadedSite): string {
   const body = `<section class="page-head">
   <p class="eyebrow">Cross-service inventory</p>
   <h1>Feature matrix</h1>
-  <p class="lead">One row per feature with four independent axes: Code lifecycle, Verification/proof, Release availability and Runtime/modes.</p>
-  <ul class="axis-legend">
-    <li data-axis="status"><strong>Code lifecycle</strong>: Active, Experimental, Deprecated or Removed.</li>
-    <li data-axis="modes"><strong>Runtime/modes</strong>: All, Local, One-Server or Cloud.</li>
-    <li data-axis="contract"><strong>Release availability</strong>: release version and linked OpenAPI operations by canonical key or operationId.</li>
-    <li data-axis="verification"><strong>Verification/proof</strong>: published gate and witness count when the profile allows it.</li>
-  </ul>
+  <p class="lead">One row per feature with four independent status axes: Code lifecycle, Release availability, Independently verified proof and Live runtime capability. Deployment modes and the API contract are context, not status proof.</p>
+  ${renderAxisLegendHtml()}
 </section>
 <div data-filter-scope="features">
 ${filter}
 <div class="table-wrap">
 <table class="data-table feature-table">
-  <thead><tr><th>Service</th><th>Feature</th><th>Code lifecycle</th><th>Runtime/modes</th><th>Release availability / API contract</th><th>Verification/proof</th></tr></thead>
+  <thead><tr><th>Service</th><th>Feature</th>${renderAxisHeaderHtml()}<th>Deployment modes</th><th>API contract</th></tr></thead>
   <tbody data-filter-list="features">
 ${renderFeatureRows(features, productNames, (productId, featureId) => `feature/${productId}/${featureId}`, true, showGate)}
   </tbody>
@@ -941,8 +934,8 @@ ${renderFeatureRows(features, productNames, (productId, featureId) => `feature/$
 
 function renderCapabilities(capabilities: readonly CapabilityView[]): string {
   if (capabilities.length === 0) return "";
-  return `<section class="section">
-  <div class="section-head"><h2>Capabilities</h2></div>
+  return `<section class="section" id="capabilities">
+  <div class="section-head"><h2>Declared capabilities</h2><p>Capability declarations describe what the service says it offers. They do not establish live runtime capability; that axis remains Unknown unless a recorded capability probe grounds it.</p></div>
   <ul class="capability-list">
     ${capabilities
       .map(
@@ -951,21 +944,6 @@ function renderCapabilities(capabilities: readonly CapabilityView[]): string {
       )
       .join("\n    ")}
   </ul>
-</section>`;
-}
-
-function renderConformance(conformance: readonly ConformanceView[]): string {
-  if (conformance.length === 0) return "";
-  return `<section class="section">
-  <div class="section-head"><h2>Conformance</h2></div>
-  <div class="table-wrap"><table class="data-table"><thead><tr><th>Check</th><th>Status</th><th>Note</th></tr></thead><tbody>
-    ${conformance
-      .map(
-        (check) =>
-          `<tr><td>${escapeHtml(check.name)}</td><td><span class="badge status-${slug(check.status)}">${escapeHtml(check.status)}</span></td><td>${escapeHtml(check.note)}</td></tr>`,
-      )
-      .join("\n    ")}
-  </tbody></table></div>
 </section>`;
 }
 
@@ -1048,11 +1026,12 @@ ${operationHtml}
           countText: plural(rows.length, "feature"),
         });
         return `<section class="section" id="features">
-  <div class="section-head"><h2>Feature matrix</h2><p>Rows selected for this service, linked to their OpenAPI operations and published on the cross-service <a href="/matrix/">feature matrix</a>.</p></div>
+  <div class="section-head"><h2>Feature matrix</h2><p>Rows selected for this service, linked to their OpenAPI operations and published on the cross-service <a href="/matrix/">feature matrix</a>. The four status axes are independent and deep link to the same row anchors.</p></div>
+  ${renderAxisLegendHtml()}
   <div data-filter-scope="features-${escapeHtml(product.profile.id)}">
   ${filter}
   <div class="table-wrap"><table class="data-table feature-table">
-    <thead><tr><th>Service</th><th>Feature</th><th>Code lifecycle</th><th>Runtime/modes</th><th>Release availability / API contract</th><th>Verification/proof</th></tr></thead>
+    <thead><tr><th>Service</th><th>Feature</th>${renderAxisHeaderHtml()}<th>Deployment modes</th><th>API contract</th></tr></thead>
     <tbody data-filter-list="features">
 ${renderFeatureRows(rows, productNames, (_productId, featureId) => `feature/${featureId}`, false, showGate)}
     </tbody>
@@ -1073,10 +1052,13 @@ ${renderFeatureRows(rows, productNames, (_productId, featureId) => `feature/${fe
   </div>
   ${renderBrandPolicy(product.profile.listenerPolicy)}
 </section>
+${renderFiveFaceMap(product.faces)}
 ${specSections}
 ${featureSection}
+${renderRuntimeProbePanel(product.runtimeProbe, product.profile.id)}
+${renderProofEvidenceSection(product.evidence)}
 ${renderCapabilities(product.capabilities)}
-${renderConformance(product.conformance)}
+${renderConformanceSection(product.conformance)}
 ${renderCookbooks(product.cookbooks)}`;
   return renderShell(site, {
     title: `${product.profile.name} | ${site.profile.brand.name}`,
@@ -1114,11 +1096,16 @@ function renderLlms(site: LoadedSite): string {
       lines.push(`- [OpenAPI ${llmsText(spec.spec.label)}](openapi/${product.profile.id}/${spec.spec.id}.json)`);
     }
     lines.push(`- Operations: ${product.operations.length}`);
+    lines.push(
+      `- Five faces: ${product.faces.faces
+        .map((face) => `${llmsText(face.label)} ${llmsText(face.dispositionLabel)}`)
+        .join("; ")}`,
+    );
     if (product.featureMatrix) {
       lines.push(`- Features: ${product.featureMatrix.rows.length}`);
       for (const row of product.featureMatrix.rows) {
         lines.push(
-          `  - ${llmsText(row.feature.id)} ${llmsText(row.feature.title)} (${llmsText(row.feature.status)}; modes: ${llmsText(row.feature.modes.join(", "))})`,
+          `  - ${llmsText(row.feature.id)} ${llmsText(row.feature.title)} (lifecycle: ${llmsText(row.feature.lifecycle)}; release: ${llmsText(row.feature.releaseAvailability)}; proof: ${llmsText(row.feature.proof.label)}; runtime: ${llmsText(row.feature.runtime.label)}; modes: ${llmsText(row.feature.modes.join(", "))})`,
         );
       }
     }
@@ -1161,6 +1148,10 @@ function renderFeaturesCsv(site: LoadedSite): string {
       "title",
       "domain",
       "status",
+      "lifecycle",
+      "release_availability",
+      "verified_proof",
+      "runtime_capability",
       "modes",
       "api_operations",
       "unresolved_operations",
@@ -1178,6 +1169,10 @@ function renderFeaturesCsv(site: LoadedSite): string {
       feature.title,
       feature.domain,
       feature.status,
+      feature.lifecycle,
+      feature.releaseAvailability,
+      feature.proof.label,
+      feature.runtime.label,
       feature.modes.join("; "),
       linked.operations.map((operation) => operation.canonicalKey).join("; "),
       linked.unresolved.join("; "),
@@ -1252,12 +1247,293 @@ function renderPolicyText(value: unknown): string {
   return String(value);
 }
 
+function renderCustomerHome(site: LoadedSite): string {
+  const brand = site.profile.brand;
+  const totals = { outcomes: 0, setup: 0, examples: 0, limitations: 0 };
+  for (const product of site.products) {
+    const content = product.customer;
+    if (!content) continue;
+    totals.outcomes += content.outcomes.length;
+    totals.setup += content.setup.length;
+    totals.examples += content.examples.length;
+    totals.limitations += content.limitations.length;
+  }
+  const productCards = site.products
+    .map((product) => {
+      const content = product.customer!;
+      const outcomeItems = content.outcomes
+        .slice(0, 3)
+        .map((outcome) => `<li>${escapeHtml(outcome.title)}</li>`)
+        .join("");
+      const more = content.outcomes.length > 3 ? `<li class="muted">And ${content.outcomes.length - 3} more</li>` : "";
+      return `<article class="product-card">
+  <div class="card-badges"><span class="badge">${escapeHtml(product.profile.kind)}</span><span class="badge">${escapeHtml(product.profile.tag)}</span></div>
+  <h2><a href="/products/${escapeHtml(product.profile.id)}/">${escapeHtml(product.profile.name)}</a></h2>
+  <p>${escapeHtml(product.profile.summary)}</p>
+  <ul class="spec-list">${outcomeItems}${more}</ul>
+  <div class="card-stats">
+    <span>${plural(content.outcomes.length, "outcome")}</span>
+    <span>${plural(content.examples.length, "example")}</span>
+    <span>${plural(content.limitations.length, "limitation")}</span>
+  </div>
+  <a class="button" href="/products/${escapeHtml(product.profile.id)}/">Open guide</a>
+</article>`;
+    })
+    .join("\n");
+  return `<section class="hero">
+  <p class="eyebrow">Customer guide</p>
+  <h1>${escapeHtml(brand.name)}</h1>
+  <p class="lead">${escapeHtml(brand.tagline || "Approved outcomes, setup, examples and limitations for the selected products.")}</p>
+  <div class="stats">
+    <div><strong>${site.products.length}</strong><span>products</span></div>
+    <div><strong>${totals.outcomes}</strong><span>outcomes</span></div>
+    <div><strong>${totals.examples}</strong><span>examples</span></div>
+    <div><strong>${totals.limitations}</strong><span>limitations</span></div>
+  </div>
+  <div class="hero-actions">
+    <a class="button" href="/limitations/">Read limitations</a>
+    <a class="button button-secondary" href="/llms.txt">llms.txt</a>
+  </div>
+</section>
+<section class="section">
+  <div class="section-head"><h2>Products</h2><p>Approved customer material for each selected product.</p></div>
+  <div class="product-grid">
+${productCards}
+  </div>
+</section>`;
+}
+
+function renderCustomerProductPage(site: LoadedSite, product: LoadedProduct): string {
+  const content = product.customer!;
+  const outcomeTitles = new Map(content.outcomes.map((outcome) => [outcome.id, outcome.title]));
+  const outcomes = content.outcomes
+    .map(
+      (outcome) => `<article class="customer-item" id="outcome-${slug(outcome.id)}">
+    <div class="customer-head"><h3>${escapeHtml(outcome.title)}</h3>${outcome.status ? `<span class="badge">${escapeHtml(outcome.status)}</span>` : ""}</div>
+    <p>${escapeHtml(outcome.summary)}</p>
+  </article>`,
+    )
+    .join("\n    ");
+  let setupIndex = 0;
+  let exampleIndex = 0;
+  const setup = content.setup
+    .map((item) => {
+      setupIndex += 1;
+      const target = `customer-setup-example-${setupIndex}`;
+      const exampleHtml = item.example
+        ? `<div class="code-box"><div class="code-head"><span>Example</span><button type="button" class="copy-btn" data-copy-target="${escapeHtml(target)}">Copy</button></div><pre><code id="${escapeHtml(target)}">${escapeHtml(item.example)}</code></pre></div>`
+        : "";
+      return `<article class="customer-item" id="setup-${setupIndex}">
+    <h3>${escapeHtml(item.title)}</h3>
+    ${item.summary ? `<p>${escapeHtml(item.summary)}</p>` : ""}
+    <ol class="customer-steps">${item.steps.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>
+    ${exampleHtml}
+  </article>`;
+    })
+    .join("\n    ");
+  const examples = content.examples
+    .map((item) => {
+      exampleIndex += 1;
+      const target = `customer-example-${exampleIndex}`;
+      const meta: string[] = [];
+      if (item.setup) meta.push(`<span><strong>Needs:</strong> ${escapeHtml(item.setup)}</span>`);
+      if (item.outcome) {
+        const title = outcomeTitles.get(item.outcome) ?? item.outcome;
+        meta.push(
+          `<span><strong>Outcome:</strong> <a href="#outcome-${slug(item.outcome)}">${escapeHtml(title)}</a></span>`,
+        );
+      }
+      return `<article class="customer-item" id="example-${exampleIndex}">
+    <h3>${escapeHtml(item.title)}</h3>
+    ${item.summary ? `<p>${escapeHtml(item.summary)}</p>` : ""}
+    ${meta.length ? `<div class="customer-meta">${meta.join(" ")}</div>` : ""}
+    ${item.steps ? `<ol class="customer-steps">${item.steps.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>` : ""}
+    <div class="code-box"><div class="code-head"><span>Example</span><button type="button" class="copy-btn" data-copy-target="${escapeHtml(target)}">Copy</button></div><pre><code id="${escapeHtml(target)}">${escapeHtml(item.example)}</code></pre></div>
+  </article>`;
+    })
+    .join("\n    ");
+  const limitations = content.limitations
+    .map(
+      (item, index) => `<article class="customer-item" id="limitation-${escapeHtml(product.profile.id)}-${index + 1}">
+    <h3>${escapeHtml(item.title)}</h3>
+    <p>${escapeHtml(item.detail)}</p>
+  </article>`,
+    )
+    .join("\n    ");
+  const body = `<section class="page-head">
+  <p class="breadcrumb"><a href="/">${escapeHtml(site.profile.brand.name)}</a> / ${escapeHtml(product.profile.name)}</p>
+  <div class="card-badges"><span class="badge">${escapeHtml(product.profile.kind)}</span><span class="badge">${escapeHtml(product.profile.tag)}</span></div>
+  <h1>${escapeHtml(product.profile.name)}</h1>
+  <p class="lead">${escapeHtml(product.profile.summary)}</p>
+  <div class="stats">
+    <div><strong>${content.outcomes.length}</strong><span>outcomes</span></div>
+    <div><strong>${content.setup.length}</strong><span>setup guides</span></div>
+    <div><strong>${content.examples.length}</strong><span>examples</span></div>
+    <div><strong>${content.limitations.length}</strong><span>limitations</span></div>
+  </div>
+</section>
+<section class="section" id="outcomes">
+  <div class="section-head"><h2>Approved outcomes</h2><p>What this product does for approved customer use.</p></div>
+  <div class="customer-list">
+    ${outcomes}
+  </div>
+</section>
+<section class="section" id="setup">
+  <div class="section-head"><h2>Setup</h2><p>Prerequisites and steps for a working setup.</p></div>
+  <div class="customer-list">
+    ${setup}
+  </div>
+</section>
+<section class="section" id="examples">
+  <div class="section-head"><h2>Examples</h2><p>Approved examples with their setup conditions.</p></div>
+  <div class="customer-list">
+    ${examples}
+  </div>
+</section>
+<section class="section" id="limitations">
+  <div class="section-head"><h2>Limitations</h2><p>Known limits for this release. See the <a href="/limitations/">combined limitations page</a>.</p></div>
+  <div class="customer-list">
+    ${limitations}
+  </div>
+</section>`;
+  return renderShell(site, {
+    title: `${product.profile.name} | ${site.profile.brand.name}`,
+    description: product.profile.summary,
+    canonicalPath: `/products/${product.profile.id}/`,
+    body,
+    active: "product",
+  });
+}
+
+function renderCustomerLimitationsPage(site: LoadedSite): string {
+  const sections = site.products
+    .map((product) => {
+      const content = product.customer!;
+      const items = content.limitations
+        .map(
+          (item, index) => `<article class="customer-item" id="limitation-${escapeHtml(product.profile.id)}-${index + 1}">
+    <h3>${escapeHtml(item.title)}</h3>
+    <p>${escapeHtml(item.detail)}</p>
+  </article>`,
+        )
+        .join("\n    ");
+      return `<section class="section">
+  <div class="section-head"><h2><a href="/products/${escapeHtml(product.profile.id)}/">${escapeHtml(product.profile.name)}</a></h2><p>${escapeHtml(product.profile.summary)}</p></div>
+  <div class="customer-list">
+    ${items}
+  </div>
+</section>`;
+    })
+    .join("\n");
+  const count = site.products.reduce((total, product) => total + (product.customer?.limitations.length ?? 0), 0);
+  const body = `<section class="page-head">
+  <p class="eyebrow">Customer guide</p>
+  <h1>Limitations</h1>
+  <p class="lead">${plural(count, "known limitation")} across the selected products.</p>
+</section>
+${sections}`;
+  return renderShell(site, {
+    title: `Limitations | ${site.profile.brand.name}`,
+    description: `Known limitations for ${site.profile.brand.name}.`,
+    canonicalPath: "/limitations/",
+    body,
+    active: "limitations",
+  });
+}
+
+function renderCustomerLlms(site: LoadedSite): string {
+  const brand = site.profile.brand;
+  const lines: string[] = [`# ${llmsText(brand.name)}`, ""];
+  lines.push(llmsText(brand.tagline) || "Approved outcomes, setup, examples and limitations for the selected products.");
+  lines.push("");
+  lines.push(`Canonical: ${brand.docsUrl}/`);
+  lines.push("");
+  lines.push("## Products");
+  lines.push("");
+  for (const product of site.products) {
+    const content = product.customer!;
+    lines.push(`### ${llmsText(product.profile.name)} (${llmsText(product.profile.tag)})`);
+    lines.push("");
+    lines.push(llmsText(product.profile.summary));
+    lines.push("");
+    lines.push(`- [Product guide](products/${product.profile.id}/index.html)`);
+    lines.push("- Outcomes:");
+    for (const outcome of content.outcomes) {
+      const status = outcome.status ? ` (${llmsText(outcome.status)})` : "";
+      lines.push(`  - ${llmsText(outcome.id)} ${llmsText(outcome.title)}${status}. ${llmsText(outcome.summary)}`);
+    }
+    lines.push("- Setup:");
+    for (const item of content.setup) {
+      lines.push(`  - ${llmsText(item.title)}. ${llmsText(item.steps.join(" "))}`);
+    }
+    lines.push("- Examples:");
+    for (const item of content.examples) {
+      lines.push(`  - ${llmsText(item.title)}. ${llmsText(item.example)}`);
+    }
+    lines.push("- Limitations:");
+    for (const item of content.limitations) {
+      lines.push(`  - ${llmsText(item.title)}. ${llmsText(item.detail)}`);
+    }
+    lines.push("");
+  }
+  lines.push("## Indexes");
+  lines.push("");
+  lines.push("- [Overview](index.html)");
+  lines.push("- [Limitations](limitations/index.html)");
+  lines.push("- [llms.txt](llms.txt)");
+  lines.push("");
+  return lines.join("\n");
+}
+
+function addBrandAssets(files: Map<string, string | Uint8Array>, site: LoadedSite): void {
+  const brand = site.profile.brand;
+  files.set("assets/hub.css", readFileSync(path.join(ROOT, "docs-hub", "hub.css")));
+  files.set("assets/hub.js", readFileSync(path.join(ROOT, "docs-hub", "hub.js")));
+  files.set("assets/theme.js", readFileSync(path.join(ROOT, "docs-hub", "theme.js")));
+  files.set("assets/brand.css", renderBrandCss(brand, site.themeCss));
+  files.set("assets/brand-mark.svg", renderBrandMark(brand));
+  const fonts = [
+    "InterVariable.woff2",
+    "InterVariable-Latin.woff2",
+    "InterVariable-Italic.woff2",
+    "OpenMono-Regular.woff2",
+    "OpenMono-Regular-Latin.woff2",
+    "OpenMono-SemiBold.woff2",
+    "Inter-OFL.txt",
+    "OpenMono-OFL.txt",
+  ];
+  for (const font of fonts) {
+    files.set(`assets/fonts/${font}`, readFileSync(path.join(ROOT, "src", "assets", "fonts", font)));
+  }
+}
+
+function renderCustomerSite(site: LoadedSite): RenderedSite {
+  const files = new Map<string, string | Uint8Array>();
+  const brand = site.profile.brand;
+  files.set("index.html", renderShell(site, {
+    title: `${brand.name} | Customer guide`,
+    description: brand.tagline || `Approved outcomes, setup, examples and limitations for ${brand.name}.`,
+    canonicalPath: "/",
+    body: renderCustomerHome(site),
+    active: "home",
+  }));
+  files.set("limitations/index.html", renderCustomerLimitationsPage(site));
+  for (const product of site.products) {
+    files.set(`products/${product.profile.id}/index.html`, renderCustomerProductPage(site, product));
+  }
+  files.set("llms.txt", renderCustomerLlms(site));
+  addBrandAssets(files, site);
+  files.set("assets/customer.css", readFileSync(path.join(ROOT, "docs-hub", "customer.css")));
+  return { files };
+}
+
 export interface RenderedSite {
   readonly files: ReadonlyMap<string, string | Uint8Array>;
 }
 
 /** Render every file for a loaded site before anything touches the output directory. */
 export function renderSite(site: LoadedSite): RenderedSite {
+  if (site.profile.audience === "customer") return renderCustomerSite(site);
   const files = new Map<string, string | Uint8Array>();
   const brand = site.profile.brand;
   files.set("index.html", renderShell(site, {
@@ -1278,24 +1554,7 @@ export function renderSite(site: LoadedSite): RenderedSite {
   files.set("downloads/features.csv", renderFeaturesCsv(site));
   files.set("downloads/api.csv", renderApiCsv(site));
   files.set("llms.txt", renderLlms(site));
-  files.set("assets/hub.css", readFileSync(path.join(ROOT, "docs-hub", "hub.css")));
-  files.set("assets/hub.js", readFileSync(path.join(ROOT, "docs-hub", "hub.js")));
-  files.set("assets/theme.js", readFileSync(path.join(ROOT, "docs-hub", "theme.js")));
-  files.set("assets/brand.css", renderBrandCss(brand, site.themeCss));
-  files.set("assets/brand-mark.svg", renderBrandMark(brand));
-  const fonts = [
-    "InterVariable.woff2",
-    "InterVariable-Latin.woff2",
-    "InterVariable-Italic.woff2",
-    "OpenMono-Regular.woff2",
-    "OpenMono-Regular-Latin.woff2",
-    "OpenMono-SemiBold.woff2",
-    "Inter-OFL.txt",
-    "OpenMono-OFL.txt",
-  ];
-  for (const font of fonts) {
-    files.set(`assets/fonts/${font}`, readFileSync(path.join(ROOT, "src", "assets", "fonts", font)));
-  }
+  addBrandAssets(files, site);
   return { files };
 }
 

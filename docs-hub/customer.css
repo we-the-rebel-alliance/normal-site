@@ -1,0 +1,52 @@
+.customer-list {
+  display: grid;
+  gap: 16px;
+}
+
+.customer-item {
+  border: 1px solid var(--brand-line);
+  border-radius: var(--brand-radius);
+  padding: 18px;
+  background: var(--brand-surface);
+}
+
+.customer-item h3 {
+  margin: 0 0 8px;
+}
+
+.customer-item p {
+  margin: 0 0 10px;
+}
+
+.customer-item p:last-child {
+  margin-bottom: 0;
+}
+
+.customer-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.customer-head h3 {
+  margin: 0;
+}
+
+.customer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 8px 0 12px;
+  color: var(--brand-muted);
+}
+
+.customer-steps {
+  margin: 8px 0 12px;
+  padding-left: 22px;
+}
+
+.customer-steps li {
+  margin: 4px 0;
+}

@@ -1,0 +1,41 @@
+{
+  "schema": "rebel.customer-input/v1",
+  "approval": {
+    "audience": "customer",
+    "approved": true
+  },
+  "product": "models",
+  "tag": "v0.0.22",
+  "outcomes": [
+    {
+      "id": "single-endpoint",
+      "title": "One endpoint for approved models",
+      "summary": "Applications send requests to one address with one key.",
+      "status": "Available"
+    }
+  ],
+  "setup": [
+    {
+      "title": "Configure an application key",
+      "steps": [
+        "Create a key with access to the approved model list.",
+        "Set the gateway address and key in the application environment."
+      ],
+      "example": "MODELS_URL=https://models.example.invalid"
+    }
+  ],
+  "examples": [
+    {
+      "title": "Read the available models",
+      "setup": "An application key with catalogue access.",
+      "outcome": "single-endpoint",
+      "example": "curl -fsS -H \"Authorization: Bearer $MODELS_KEY\" https://models.example.invalid/v1/models"
+    }
+  ],
+  "limitations": [
+    {
+      "title": "Curated model list",
+      "detail": "Only models enabled by your operator are available to the key."
+    }
+  ]
+}

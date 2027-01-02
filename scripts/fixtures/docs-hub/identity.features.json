@@ -28,6 +28,9 @@
       "title": "OpenID Connect discovery and signing keys",
       "domain": "discovery",
       "status": "Active",
+      "capabilities": [
+        "oidc"
+      ],
       "modes": [
         "All"
       ],
@@ -42,6 +45,10 @@
       "title": "Honest feature and capability probe",
       "domain": "probes",
       "status": "Active",
+      "releaseAvailability": "Limited",
+      "capabilities": [
+        "feature-probe"
+      ],
       "modes": [
         "All"
       ],
@@ -55,6 +62,7 @@
       "title": "Brand profile resolution",
       "domain": "discovery",
       "status": "Active",
+      "releaseAvailability": "Conditional",
       "modes": [
         "All"
       ],
@@ -97,6 +105,9 @@
       "title": "Single-owner self-host preset",
       "domain": "account",
       "status": "Active",
+      "capabilities": [
+        "single-owner-preset"
+      ],
       "modes": [
         "Local"
       ],

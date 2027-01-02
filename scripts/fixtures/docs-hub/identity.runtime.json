@@ -1,0 +1,25 @@
+{
+  "schema": "rebel.runtime-probe/v1",
+  "service": "identity",
+  "endpoint": {
+    "method": "GET",
+    "path": "/v1/features",
+    "auth": "none"
+  },
+  "observed_at": "2027-01-02T12:00:00Z",
+  "source": "staging deployment capability probe",
+  "capabilities": [
+    {
+      "id": "oidc",
+      "state": "available"
+    },
+    {
+      "id": "feature-probe",
+      "state": "available"
+    },
+    {
+      "id": "single-owner-preset",
+      "state": "degraded"
+    }
+  ]
+}

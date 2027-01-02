@@ -1,0 +1,30 @@
+{
+  "schema": "rebel.faces/v1",
+  "faces": [
+    {
+      "face": "http",
+      "disposition": "direct",
+      "note": "OpenAPI 3.1 defines the HTTP core."
+    },
+    {
+      "face": "sdk",
+      "disposition": "direct",
+      "note": "Typed client generated from the same OpenAPI document."
+    },
+    {
+      "face": "cli",
+      "disposition": "indirect",
+      "note": "Operator commands wrap the SDK rather than adding a separate contract."
+    },
+    {
+      "face": "mcp",
+      "disposition": "intentionally-absent",
+      "note": "No MCP server is declared for this sample profile."
+    },
+    {
+      "face": "plugin",
+      "disposition": "unsupported",
+      "note": "No OpenCode plugin surface is supported by this sample."
+    }
+  ]
+}

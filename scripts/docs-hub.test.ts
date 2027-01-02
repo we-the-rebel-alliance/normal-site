@@ -3,6 +3,8 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, sym
 import os from "node:os";
 import path from "node:path";
 import {
+  assertCustomerSafe,
+  assertNoPrivateMarkers,
   assertPublicSafe,
   buildDocsHub,
   buildSchemaNode,
@@ -201,7 +203,7 @@ describe("brand-neutral docs hub", () => {
 
   test("links features to operations across bricks and shows the four-axis status model", () => {
     const matrix = acme.files.get("matrix/index.html")!;
-    for (const axis of ["status", "modes", "contract", "verification"]) {
+    for (const axis of ["lifecycle", "release", "proof", "runtime", "modes", "contract"]) {
       expect(matrix).toContain(`data-axis="${axis}"`);
     }
     expect(matrix).toContain('id="feature/artifacts/AF-F-027"');
@@ -949,7 +951,14 @@ describe("brand-neutral docs hub", () => {
     expect(artifacts).toContain("Response schema");
     expect(artifacts).not.toContain("Request and response schema");
     const matrix = acme.files.get("matrix/index.html")!;
-    for (const phrase of ["Code lifecycle", "Verification/proof", "Release availability", "Runtime/modes"]) {
+    for (const phrase of [
+      "Code lifecycle",
+      "Independently verified proof",
+      "Release availability",
+      "Live runtime capability",
+      "Deployment modes",
+      "API contract",
+    ]) {
       expect(matrix).toContain(phrase);
     }
   });
@@ -1132,5 +1141,414 @@ describe("brand-neutral docs hub", () => {
     expect(llms).not.toContain("[evil]");
     expect(llms).not.toContain("[click]");
     expect(llms.split("\n").some((line) => line.startsWith("# Injected heading"))).toBe(false);
+  });
+
+  test("renders only approved customer outcomes, setup, examples and limitations under two brands", () => {
+    const raw = JSON.parse(readFileSync(path.join(fixtures, "customer.profile.json"), "utf8"));
+    const outAcme = tempDir("docs-hub-customer-acme-");
+    const result = buildDocsHub(raw, fixtures, outAcme);
+    const acme = readTextFiles(outAcme);
+    for (const rel of [
+      "index.html",
+      "products/identity/index.html",
+      "products/models/index.html",
+      "limitations/index.html",
+      "llms.txt",
+      "inventory.json",
+      "assets/hub.css",
+      "assets/hub.js",
+      "assets/theme.js",
+      "assets/brand.css",
+      "assets/customer.css",
+      "assets/brand-mark.svg",
+      "assets/fonts/InterVariable-Latin.woff2",
+      "assets/fonts/OpenMono-Regular-Latin.woff2",
+      "assets/fonts/Inter-OFL.txt",
+      "assets/fonts/OpenMono-OFL.txt",
+    ]) {
+      expect({ file: rel, exists: existsSync(path.join(outAcme, rel)) }).toEqual({ file: rel, exists: true });
+    }
+    for (const rel of [
+      "operations/index.html",
+      "matrix/index.html",
+      "openapi/identity/http.json",
+      "downloads/api.csv",
+      "downloads/features.csv",
+      "products/artifacts/index.html",
+      "products/messaging/index.html",
+    ]) {
+      expect({ file: rel, exists: existsSync(path.join(outAcme, rel)) }).toEqual({ file: rel, exists: false });
+    }
+    const inventory = JSON.parse(acme.get("inventory.json")!);
+    expect(inventory.schema).toBe("docs-hub.inventory/v1");
+    expect(Object.keys(inventory.files).sort()).toEqual(result.files.filter((file) => file !== "inventory.json"));
+    expect(Object.keys(inventory.files).some((file) => /^(?:operations|matrix|openapi|downloads)\//u.test(file))).toBe(false);
+
+    const identity = acme.get("products/identity/index.html")!;
+    expect(identity).toContain("Approved outcomes");
+    expect(identity).toContain("Owner sign in");
+    expect(identity).toContain("Start a single owner deployment");
+    expect(identity).toContain("Store the owner credential in your secret manager before inviting members.");
+    expect(identity).toContain("Check service availability");
+    expect(identity).toContain("Needs:</strong> A running single owner deployment.");
+    expect(identity).toContain("Single owner setup");
+    expect(identity).toContain("Organisation wide roles and directory sync are not part of this release.");
+    expect(identity).toContain("ISSUER_URL=https://identity.example.invalid");
+    expect(identity).not.toContain("Feature matrix");
+    expect(identity).not.toContain("OpenAPI");
+    expect(identity).not.toContain("cargo test");
+    expect(identity).not.toContain("github.com");
+    expect(identity).not.toContain("/operations/");
+    expect(identity).not.toContain("/matrix/");
+    expect(identity).not.toContain("/downloads/");
+
+    const limitations = acme.get("limitations/index.html")!;
+    for (const text of [
+      "Single owner setup",
+      "Deployment owned",
+      "Curated model list",
+      "Only models enabled by your operator are available to the key.",
+    ]) {
+      expect(limitations).toContain(text);
+    }
+    expect(limitations).toContain('href="/products/identity/"');
+    expect(limitations).toContain('href="/products/models/"');
+
+    const llms = acme.get("llms.txt")!;
+    for (const text of [
+      "# Acme Agent Cloud",
+      "[Product guide](products/identity/index.html)",
+      "[Product guide](products/models/index.html)",
+      "[Limitations](limitations/index.html)",
+      "Owner sign in",
+      "Check service availability",
+      "Curated model list",
+    ]) {
+      expect(llms).toContain(text);
+    }
+    expect(llms).not.toMatch(/itsnormal|normal|toqan|jelly/iu);
+    const links = [...llms.matchAll(/\[[^\]]*\]\(([^)]+)\)/gu)].map((match) => match[1]!);
+    expect(links.length).toBeGreaterThan(4);
+    for (const link of links) {
+      expect(link).not.toMatch(/^[a-z][a-z0-9+.-]*:/iu);
+      expect(link).not.toMatch(/^\/\//u);
+      expect({ link, exists: existsSync(path.join(outAcme, link)) }).toEqual({ link, exists: true });
+    }
+
+    const normalRaw = structuredClone(raw);
+    normalRaw.brand = {
+      id: "normal",
+      name: "Normal Docs",
+      domain: "docs.itsnormal.ai",
+      docsUrl: "https://docs.itsnormal.ai",
+      tagline: "Approved customer guide for Normal.",
+      accentHex: "#2563eb",
+      logoText: "Normal",
+      supportUrl: "https://itsnormal.ai/support",
+    };
+    const outNormal = tempDir("docs-hub-customer-normal-");
+    buildDocsHub(normalRaw, fixtures, outNormal);
+    const normal = readTextFiles(outNormal);
+    expect(normal.get("index.html")!).toContain("Normal Docs");
+    expect(normal.get("assets/brand.css")!).toContain("#2563eb");
+    expect(acme.get("index.html")!).toContain("Acme Agent Cloud");
+    expect(acme.get("assets/brand.css")!).toContain("#0f766e");
+
+    const forbidden = /itsnormal|normal|toqan|jelly|rebel-docs|cargo test|private-engineering|public-builder|bloodproof/iu;
+    for (const [file, content] of acme) {
+      expect({ file, leak: forbidden.test(content) }).toEqual({ file, leak: false });
+    }
+    for (const site of [
+      { files: acme, outDir: outAcme },
+      { files: normal, outDir: outNormal },
+    ]) {
+      for (const [file, content] of site.files) {
+        expect({ file, leak: /rebel-docs/iu.test(content) }).toEqual({ file, leak: false });
+        expect({ file, cdn: /fonts\.googleapis|fonts\.gstatic|unpkg\.com|jsdelivr|cdnjs/iu.test(content) }).toEqual({ file, cdn: false });
+        if (file.endsWith(".html")) {
+          expect(content).toContain("Content-Security-Policy");
+          expect(content).toContain("script-src 'self'");
+          expect(content).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/iu);
+          expect(content).not.toMatch(/<script[^>]+src="https?:\/\//iu);
+          expect(content).not.toMatch(/<link[^>]+rel="stylesheet"[^>]+href="https?:\/\//iu);
+          for (const match of content.matchAll(/href="(\/[^"#?]*)"/gu)) {
+            const href = match[1]!;
+            const direct = path.join(site.outDir, href.replace(/^\/+/u, ""));
+            const exists = existsSync(direct) || existsSync(path.join(direct, "index.html"));
+            expect({ file, href, exists }).toEqual({ file, href, exists: true });
+          }
+        }
+      }
+    }
+    expect(acme.get("index.html")!).not.toContain("Normal Docs");
+    expect(acme.get("assets/brand.css")!).not.toContain("#2563eb");
+
+    const subsetRaw = structuredClone(raw);
+    subsetRaw.products = subsetRaw.products.filter((product: any) => product.id === "identity");
+    const outSubset = tempDir("docs-hub-customer-subset-");
+    buildDocsHub(subsetRaw, fixtures, outSubset);
+    const subset = readTextFiles(outSubset);
+    expect(subset.has("products/models/index.html")).toBe(false);
+    expect(subset.get("index.html")!).not.toContain("Models");
+    expect(subset.get("llms.txt")!).not.toContain("Curated model list");
+    expect(subset.get("llms.txt")!).toContain("Owner sign in");
+
+    const outRepeat = tempDir("docs-hub-customer-repeat-");
+    buildDocsHub(raw, fixtures, outRepeat);
+    expect(readFileSync(path.join(outRepeat, "inventory.json"), "utf8")).toBe(acme.get("inventory.json")!);
+  });
+
+  test("fails closed on customer approval, input shape and profile boundaries", () => {
+    const rootProfile = JSON.parse(readFileSync(path.join(fixtures, "customer.profile.json"), "utf8"));
+    const refusedProfile = (mutate: (profile: any) => void, pattern: RegExp) => {
+      const raw = structuredClone(rootProfile);
+      mutate(raw);
+      const out = path.join(tempDir("docs-hub-customer-refuse-"), "out");
+      expect(() => buildDocsHub(raw, fixtures, out)).toThrow(pattern);
+      expect(existsSync(out)).toBe(false);
+    };
+    refusedProfile((profile) => delete profile.products[0].customer, /customer/iu);
+    refusedProfile((profile) => (profile.products[0].visibility = "private"), /private/iu);
+    refusedProfile((profile) => (profile.products[0].specs = []), /unsupported field specs/iu);
+    for (const key of ["featureMatrix", "capabilities", "conformance", "cookbooks", "listenerPolicy"]) {
+      refusedProfile((profile) => (profile.products[0][key] = { file: "identity.openapi.json" }), /unsupported field/iu);
+    }
+    refusedProfile((profile) => (profile.notes = "extra"), /unsupported field notes/iu);
+    refusedProfile((profile) => (profile.brand.logoUrl = "/assets/logo.svg"), /unsupported field logoUrl/iu);
+    refusedProfile((profile) => (profile.products[0].name = "Run cargo test"), /verification command/iu);
+    refusedProfile((profile) => (profile.products[0].customer = { file: "../escape.json" }), /escapes/iu);
+    refusedProfile((profile) => (profile.products[0].customer = { file: "identity.customer.json", extra: true }), /unsupported field extra/iu);
+
+    const inputDir = tempDir("docs-hub-customer-input-");
+    cpSync(fixtures, inputDir, { recursive: true });
+    const original = JSON.parse(readFileSync(path.join(inputDir, "identity.customer.json"), "utf8"));
+    const refusedInput = (mutate: (input: any) => void, pattern: RegExp) => {
+      const input = structuredClone(original);
+      mutate(input);
+      writeFileSync(path.join(inputDir, "identity.customer.json"), JSON.stringify(input));
+      const out = path.join(tempDir("docs-hub-customer-refuse-"), "out");
+      expect(() => buildDocsHub(rootProfile, inputDir, out)).toThrow(pattern);
+      expect(existsSync(out)).toBe(false);
+    };
+    refusedInput((input) => delete input.approval, /approval/iu);
+    refusedInput((input) => (input.approval.approved = false), /approval/iu);
+    refusedInput((input) => (input.approval.approved = "true"), /approval/iu);
+    refusedInput((input) => (input.approval.audience = "public-builder"), /approval|audience/iu);
+    refusedInput((input) => (input.approval.extra = true), /unsupported field extra/iu);
+    refusedInput((input) => (input.schema = "rebel.customer-input/v2"), /schema/iu);
+    refusedInput((input) => (input.product = "models"), /product/iu);
+    refusedInput((input) => (input.tag = "v0.0.13"), /tag/iu);
+    for (const key of ["outcomes", "setup", "examples", "limitations"]) {
+      refusedInput((input) => delete input[key], new RegExp(`${key}.*non-empty|non-empty.*${key}`, "iu"));
+      refusedInput((input) => (input[key] = []), new RegExp(`${key}.*non-empty|non-empty.*${key}`, "iu"));
+    }
+    for (const key of ["operations", "specs", "source", "witnesses", "visibility", "x-internal", "extra"]) {
+      refusedInput((input) => (input[key] = "leak"), /unsupported field|witness|visibility|internal/iu);
+    }
+    refusedInput((input) => (input.outcomes[0].extra = true), /unsupported field extra/iu);
+    refusedInput((input) => (input.outcomes[1].id = "owner-sign-in"), /duplicate outcome id/iu);
+    refusedInput((input) => (input.outcomes[0].id = "Owner Sign In"), /invalid outcome id/iu);
+    refusedInput((input) => (input.outcomes[0].id = "../owner"), /invalid outcome id/iu);
+    refusedInput((input) => (input.examples[0].outcome = "missing-outcome"), /unresolved outcome/iu);
+    refusedInput((input) => (input.setup[0].steps = []), /steps/iu);
+    refusedInput((input) => (input.setup[0].steps = ["  "]), /Missing/iu);
+    refusedInput((input) => delete input.setup[0].steps, /steps/iu);
+    refusedInput((input) => delete input.examples[0].example, /Missing/iu);
+    refusedInput((input) => (input.examples[0].example = " "), /Missing/iu);
+    refusedInput((input) => delete input.limitations[0].detail, /Missing/iu);
+    refusedInput((input) => (input.outcomes[0].status = " "), /Invalid/iu);
+
+    refusedInput((input) => (input.outcomes[0].title = "Run cargo test -p identity"), /verification command/iu);
+    refusedInput((input) => (input.outcomes[0].summary = "See https://github.com/org/repo/blob/main/lib.rs"), /source/iu);
+    refusedInput((input) => (input.limitations[0].detail = `Commit ${"a".repeat(40)}`), /commit hash/iu);
+    refusedInput((input) => (input.setup[0].steps[0] = "Read crates/identity/src/lib.rs"), /internal source path/iu);
+    refusedInput((input) => (input.limitations[0].detail = "/home/person/secret"), /filesystem/iu);
+    refusedInput((input) => (input.outcomes[0].title = "private-engineering preview"), /other audience|audience/iu);
+    refusedInput((input) => (input.setup[0].summary = "Uses bloodproof evidence"), /proof evidence/iu);
+    refusedInput((input) => (input.outcomes[0].summary = "Witness path"), /internal evidence/iu);
+    refusedInput((input) => (input.outcomes[0].visibility = "private"), /unsupported field|visibility/iu);
+
+    expect(() => assertCustomerSafe("private-engineering", "t")).toThrow(/other audience/iu);
+    expect(() => assertCustomerSafe("bloodproof", "t")).toThrow(/proof evidence/iu);
+    expect(() => assertCustomerSafe("x-internal", "t")).toThrow(/internal/iu);
+    expect(() => assertCustomerSafe("source witness", "t")).toThrow(/internal evidence/iu);
+    expect(() => assertCustomerSafe("https://github.com/org/repo", "t")).toThrow(/source evidence/iu);
+    expect(() => assertCustomerSafe({ witness: [] }, "t")).toThrow(/witness/iu);
+
+    writeFileSync(
+      path.join(inputDir, "identity.customer.json"),
+      '{"schema":"rebel.customer-input/v1","schema":"rebel.customer-input/v1","approval":{"audience":"customer","approved":true},"product":"identity","tag":"v0.0.12"}',
+    );
+    const outDup = path.join(tempDir("docs-hub-customer-refuse-"), "out");
+    expect(() => buildDocsHub(rootProfile, inputDir, outDup)).toThrow(/duplicate key/iu);
+    expect(existsSync(outDup)).toBe(false);
+  });
+
+  test("keeps customer inputs isolated from public and private audience files", () => {
+    const inputDir = tempDir("docs-hub-customer-isolated-");
+    cpSync(fixtures, inputDir, { recursive: true });
+    writeFileSync(path.join(inputDir, "identity.customer.json"), JSON.stringify({
+      ...JSON.parse(readFileSync(path.join(inputDir, "identity.customer.json"), "utf8")),
+    }));
+    writeFileSync(path.join(inputDir, "identity.private.features.json"), JSON.stringify({
+      schema: "rebel.feature-matrix/v1",
+      features: [{ id: "PRIVATE-SENTINEL", title: "PRIVATE_SENTINEL", status: "Active", modes: ["All"], witness: ["PRIVATE_WITNESS"] }],
+    }));
+    writeFileSync(path.join(inputDir, "customer-openapi-sentinel.openapi.json"), JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "BUILDER_SENTINEL", version: "1.0.0" },
+      paths: { "/BUILDER_SENTINEL": { get: { summary: "BUILDER_SENTINEL", responses: { "200": { description: "ok" } } } } },
+    }));
+    const raw = JSON.parse(readFileSync(path.join(fixtures, "customer.profile.json"), "utf8"));
+    const out = tempDir("docs-hub-customer-isolated-out-");
+    buildDocsHub(raw, inputDir, out);
+    const files = readTextFiles(out);
+    for (const [file, content] of files) {
+      expect({ file, private: content.includes("PRIVATE_SENTINEL") || content.includes("PRIVATE_WITNESS") }).toEqual({ file, private: false });
+      expect({ file, builder: content.includes("BUILDER_SENTINEL") }).toEqual({ file, builder: false });
+      if (file.endsWith(".html") || file === "llms.txt") {
+        expect(content).not.toMatch(/\bwitness|verification gate|source path|private-engineering|public-builder\b/iu);
+      }
+    }
+    const outside = tempDir("docs-hub-customer-outside-");
+    writeFileSync(path.join(outside, "linked.customer.json"), readFileSync(path.join(fixtures, "identity.customer.json")));
+    symlinkSync(path.join(outside, "linked.customer.json"), path.join(inputDir, "linked.customer.json"));
+    const linked = structuredClone(raw);
+    linked.products[0].customer.file = "linked.customer.json";
+    const outLinked = path.join(tempDir("docs-hub-customer-refuse-"), "out");
+    expect(() => buildDocsHub(linked, inputDir, outLinked)).toThrow(/escapes/iu);
+    expect(existsSync(outLinked)).toBe(false);
+  });
+
+  test("allows visibility schema properties only in genuine OpenAPI Schema Object property maps", () => {
+    const document = {
+      openapi: "3.1.0",
+      info: { title: "Visibility", version: "1.0.0" },
+      paths: {},
+      components: {
+        schemas: {
+          conversation: {
+            type: "object",
+            properties: {
+              conversations: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    visibility: { type: "string", enum: ["public", "private"] },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const schemaOptions = { openApiSchemaObjects: true };
+    expect(() => assertPublicSafe(document, "spec")).toThrow(/visibility/iu);
+    expect(() => assertPublicSafe(document, "spec", schemaOptions)).not.toThrow();
+    expect(() => assertNoPrivateMarkers(document, "spec", schemaOptions)).not.toThrow();
+
+    const withPath = (mutate: (doc: any) => void) => {
+      const copy = structuredClone(document) as any;
+      mutate(copy);
+      return copy;
+    };
+
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.properties.conversations.items.properties.visibility = "private";
+        }),
+        "spec",
+        schemaOptions,
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.properties.conversations.items.properties.visibility["x-internal"] = true;
+        }),
+        "spec",
+        schemaOptions,
+      ),
+    ).toThrow(/internal/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.properties.conversations.items.properties.visibility.visibility = "private";
+        }),
+        "spec",
+        schemaOptions,
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.visibility = "private";
+        }),
+        "spec",
+        schemaOptions,
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc["x-meta"] = { properties: { visibility: { type: "string" } } };
+        }),
+        "spec",
+        schemaOptions,
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.properties["x-visibility"] = { type: "string" };
+        }),
+        "spec",
+        schemaOptions,
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.properties.visibility = {
+            type: "string",
+            description: "visibility: private",
+          };
+        }),
+        "spec",
+        schemaOptions,
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.visibility = { type: "string" };
+        }),
+        "spec",
+        schemaOptions,
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() => assertPublicSafe({ properties: { visibility: { type: "string" } } }, "plain")).toThrow(
+      /visibility/iu,
+    );
+    expect(() => assertNoPrivateMarkers({ visibility: "private" }, "raw")).toThrow(/visibility/iu);
+  });
+
+  test("preserves public-builder and private-engineering profile compatibility", () => {
+    for (const name of ["acme", "normal"] as const) {
+      const raw = profile(name);
+      expect(validateProfile(raw).audience).toBe("public-builder");
+      const site = build(name);
+      expect(site.files.has("operations/index.html")).toBe(true);
+      expect(site.files.has("matrix/index.html")).toBe(true);
+      expect(site.files.has("downloads/api.csv")).toBe(true);
+      expect(site.files.has("limitations/index.html")).toBe(false);
+      expect(site.files.get("index.html")!).toContain("Feature matrix");
+    }
+    const privateRaw = structuredClone(profile("acme"));
+    privateRaw.audience = "private-engineering";
+    expect(validateProfile(privateRaw).audience).toBe("private-engineering");
   });
 });
