@@ -1,0 +1,27 @@
+{
+  "schema": "rebel.evidence/v1",
+  "records": [
+    {
+      "feature": "IDN-F-001",
+      "schema": "bloodproof.evidence-summary/v1",
+      "subject": "identity",
+      "acceptance_verdict": "accepted",
+      "tier": 2,
+      "anchors_passed": 12,
+      "anchors_applicable": 12
+    },
+    {
+      "feature": "IDN-F-002",
+      "schema": "bloodproof.evidence-summary/v1",
+      "subject": "identity",
+      "acceptance_verdict": "unverified"
+    },
+    {
+      "feature": "IDN-F-003",
+      "kind": "bloodproof.acceptance",
+      "acceptance_verdict": "accepted",
+      "signed": false,
+      "subject": "identity"
+    }
+  ]
+}

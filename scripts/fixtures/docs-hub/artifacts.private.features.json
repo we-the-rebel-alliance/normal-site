@@ -21,6 +21,12 @@
       "title": "Actions Domain: Confirmations, Live Call and Notifications",
       "domain": "workspace-crates",
       "status": "Active",
+      "proof": {
+        "kind": "evals.scorecard",
+        "signed": true,
+        "status": "accepted",
+        "iteration": "evals-42"
+      },
       "modes": [
         "All"
       ],
@@ -44,6 +50,12 @@
       "title": "Service Probes, OpenAPI Document and Capability Flags",
       "domain": "web-surface",
       "status": "Active",
+      "proof": {
+        "kind": "bloodproof.acceptance",
+        "acceptance_verdict": "accepted",
+        "signed": false,
+        "subject": "artifacts-proto"
+      },
       "modes": [
         "All"
       ],

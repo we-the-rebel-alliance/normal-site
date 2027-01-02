@@ -202,7 +202,7 @@ describe("brand-neutral docs hub", () => {
 
   test("links features to operations across bricks and shows the four-axis status model", () => {
     const matrix = acme.files.get("matrix/index.html")!;
-    for (const axis of ["status", "modes", "contract", "verification"]) {
+    for (const axis of ["lifecycle", "release", "proof", "runtime", "modes", "contract"]) {
       expect(matrix).toContain(`data-axis="${axis}"`);
     }
     expect(matrix).toContain('id="feature/artifacts/AF-F-027"');
@@ -950,7 +950,14 @@ describe("brand-neutral docs hub", () => {
     expect(artifacts).toContain("Response schema");
     expect(artifacts).not.toContain("Request and response schema");
     const matrix = acme.files.get("matrix/index.html")!;
-    for (const phrase of ["Code lifecycle", "Verification/proof", "Release availability", "Runtime/modes"]) {
+    for (const phrase of [
+      "Code lifecycle",
+      "Independently verified proof",
+      "Release availability",
+      "Live runtime capability",
+      "Deployment modes",
+      "API contract",
+    ]) {
       expect(matrix).toContain(phrase);
     }
   });

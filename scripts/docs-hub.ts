@@ -21,6 +21,19 @@ export {
   buildSchemaNode,
 } from "./docs-hub/openapi.ts";
 export { csvCell, toCsv } from "./docs-hub/render.ts";
+export {
+  classifyProofRecord,
+  deriveFeatureAxisFields,
+  enrichFeatureAxes,
+  normalizeLifecycle,
+  parseConformanceReport,
+  parseEvidenceReport,
+  parseProductRelease,
+  parseReleaseAvailabilityValue,
+  parseRuntimeProbe,
+  proofViewFromRecords,
+} from "./docs-hub/status-axes.ts";
+export { emptyFiveFaceMap, parseFacesReport } from "./docs-hub/five-faces.ts";
 
 export interface DocsHubBuildResult {
   readonly outDir: string;

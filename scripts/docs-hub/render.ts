@@ -14,7 +14,6 @@ import {
 import type {
   BrandProfile,
   CapabilityView,
-  ConformanceView,
   CookbookView,
   FeatureRow,
   LinkedFeature,
@@ -22,6 +21,15 @@ import type {
   LoadedSite,
   LoadedSpec,
 } from "./profile.ts";
+import {
+  renderAxisHeaderHtml,
+  renderAxisLegendHtml,
+  renderConformanceSection,
+  renderFeatureAxisCells,
+  renderProofEvidenceSection,
+  renderRuntimeProbePanel,
+} from "./status-axes.ts";
+import { renderFiveFaceMap } from "./five-faces.ts";
 
 export const ROOT = path.resolve(import.meta.dir, "..", "..");
 const MULTI_SEP = "\u001f";
@@ -538,29 +546,6 @@ function renderOperation(
 </details>`;
 }
 
-function featureVerificationHtml(feature: FeatureRow, showGate: boolean): string {
-  const parts: string[] = [];
-  if (showGate && feature.gate) parts.push(`<code class="gate">${escapeHtml(feature.gate)}</code>`);
-  if (feature.witnesses.length > 0) {
-    const items = feature.witnesses
-      .map((witness) => {
-        if (typeof witness === "string") return `<li><code>${escapeHtml(witness)}</code></li>`;
-        if (witness && typeof witness === "object" && !Array.isArray(witness)) {
-          const record = witness as Record<string, unknown>;
-          const path = typeof record.path === "string" ? record.path : "";
-          const literal = typeof record.literal === "string" ? record.literal : typeof record.symbol === "string" ? record.symbol : "";
-          const detail = [path, literal].filter(Boolean).map((item) => escapeHtml(item)).join(": ");
-          return `<li>${detail || escapeHtml(JSON.stringify(witness))}</li>`;
-        }
-        return `<li><code>${escapeHtml(String(witness))}</code></li>`;
-      })
-      .join("");
-    parts.push(`<details class="witnesses"><summary>${plural(feature.witnesses.length, "witness", "witnesses")}</summary><ul>${items}</ul></details>`);
-  }
-  if (parts.length === 0) return '<span class="muted">Not published</span>';
-  return parts.join(" ");
-}
-
 function featureLifecycleExtras(feature: FeatureRow): string {
   const extras: string[] = [];
   if (feature.path) extras.push(`Source path: ${feature.path}`);
@@ -588,7 +573,10 @@ function renderFeatureRows(
         feature.title,
         feature.domain,
         feature.domainTitle,
-        feature.status,
+        feature.lifecycle,
+        feature.releaseAvailability,
+        feature.proof.label,
+        feature.runtime.label,
         feature.modes.join(" "),
         feature.notes,
         showGate ? feature.gate ?? "" : "",
@@ -611,13 +599,12 @@ function renderFeatureRows(
       const productCell = linkProduct
         ? `<a href="/products/${escapeHtml(feature.productId)}/">${escapeHtml(productName)}</a>`
         : escapeHtml(productName);
-      return `<tr id="${escapeHtml(anchorFor(feature.productId, feature.id))}" class="feature-row" data-filter-item data-feature-row data-product="${escapeHtml(feature.productId)}" data-status="${escapeHtml(feature.status)}" data-modes="${escapeHtml(feature.modes.join(MULTI_SEP))}" data-domain="${escapeHtml(feature.domain)}" data-search="${escapeHtml(search)}">
+      return `<tr id="${escapeHtml(anchorFor(feature.productId, feature.id))}" class="feature-row" data-filter-item data-feature-row data-product="${escapeHtml(feature.productId)}" data-status="${escapeHtml(feature.lifecycle)}" data-lifecycle="${escapeHtml(feature.lifecycle)}" data-release="${escapeHtml(feature.releaseAvailability)}" data-proof="${escapeHtml(feature.proof.state)}" data-runtime="${escapeHtml(feature.runtime.state)}" data-modes="${escapeHtml(feature.modes.join(MULTI_SEP))}" data-domain="${escapeHtml(feature.domain)}" data-search="${escapeHtml(search)}">
   <td class="col-product">${productCell}<div class="feature-id">${escapeHtml(feature.id)}</div></td>
   <td class="col-feature"><div class="feature-title">${escapeHtml(feature.title)}</div><div class="feature-domain">${escapeHtml(feature.domainTitle)}</div>${feature.notes ? `<p class="feature-notes">${escapeHtml(feature.notes)}</p>` : ""}${featureLifecycleExtras(feature)}</td>
-  <td data-axis="status"><span class="badge status-${slug(feature.status)}">${escapeHtml(feature.status)}</span></td>
+  ${renderFeatureAxisCells(feature, showGate)}
   <td data-axis="modes">${feature.modes.map((mode) => `<span class="badge">${escapeHtml(mode)}</span>`).join(" ")}</td>
   <td data-axis="contract">${apiLinks}${unresolvedHtml}</td>
-  <td data-axis="verification">${featureVerificationHtml(feature, showGate)}</td>
 </tr>`;
     })
     .join("\n");
@@ -922,19 +909,14 @@ function renderMatrixPage(site: LoadedSite): string {
   const body = `<section class="page-head">
   <p class="eyebrow">Cross-service inventory</p>
   <h1>Feature matrix</h1>
-  <p class="lead">One row per feature with four independent axes: Code lifecycle, Verification/proof, Release availability and Runtime/modes.</p>
-  <ul class="axis-legend">
-    <li data-axis="status"><strong>Code lifecycle</strong>: Active, Experimental, Deprecated or Removed.</li>
-    <li data-axis="modes"><strong>Runtime/modes</strong>: All, Local, One-Server or Cloud.</li>
-    <li data-axis="contract"><strong>Release availability</strong>: release version and linked OpenAPI operations by canonical key or operationId.</li>
-    <li data-axis="verification"><strong>Verification/proof</strong>: published gate and witness count when the profile allows it.</li>
-  </ul>
+  <p class="lead">One row per feature with four independent status axes: Code lifecycle, Release availability, Independently verified proof and Live runtime capability. Deployment modes and the API contract are context, not status proof.</p>
+  ${renderAxisLegendHtml()}
 </section>
 <div data-filter-scope="features">
 ${filter}
 <div class="table-wrap">
 <table class="data-table feature-table">
-  <thead><tr><th>Service</th><th>Feature</th><th>Code lifecycle</th><th>Runtime/modes</th><th>Release availability / API contract</th><th>Verification/proof</th></tr></thead>
+  <thead><tr><th>Service</th><th>Feature</th>${renderAxisHeaderHtml()}<th>Deployment modes</th><th>API contract</th></tr></thead>
   <tbody data-filter-list="features">
 ${renderFeatureRows(features, productNames, (productId, featureId) => `feature/${productId}/${featureId}`, true, showGate)}
   </tbody>
@@ -952,8 +934,8 @@ ${renderFeatureRows(features, productNames, (productId, featureId) => `feature/$
 
 function renderCapabilities(capabilities: readonly CapabilityView[]): string {
   if (capabilities.length === 0) return "";
-  return `<section class="section">
-  <div class="section-head"><h2>Capabilities</h2></div>
+  return `<section class="section" id="capabilities">
+  <div class="section-head"><h2>Declared capabilities</h2><p>Capability declarations describe what the service says it offers. They do not establish live runtime capability; that axis remains Unknown unless a recorded capability probe grounds it.</p></div>
   <ul class="capability-list">
     ${capabilities
       .map(
@@ -962,21 +944,6 @@ function renderCapabilities(capabilities: readonly CapabilityView[]): string {
       )
       .join("\n    ")}
   </ul>
-</section>`;
-}
-
-function renderConformance(conformance: readonly ConformanceView[]): string {
-  if (conformance.length === 0) return "";
-  return `<section class="section">
-  <div class="section-head"><h2>Conformance</h2></div>
-  <div class="table-wrap"><table class="data-table"><thead><tr><th>Check</th><th>Status</th><th>Note</th></tr></thead><tbody>
-    ${conformance
-      .map(
-        (check) =>
-          `<tr><td>${escapeHtml(check.name)}</td><td><span class="badge status-${slug(check.status)}">${escapeHtml(check.status)}</span></td><td>${escapeHtml(check.note)}</td></tr>`,
-      )
-      .join("\n    ")}
-  </tbody></table></div>
 </section>`;
 }
 
@@ -1059,11 +1026,12 @@ ${operationHtml}
           countText: plural(rows.length, "feature"),
         });
         return `<section class="section" id="features">
-  <div class="section-head"><h2>Feature matrix</h2><p>Rows selected for this service, linked to their OpenAPI operations and published on the cross-service <a href="/matrix/">feature matrix</a>.</p></div>
+  <div class="section-head"><h2>Feature matrix</h2><p>Rows selected for this service, linked to their OpenAPI operations and published on the cross-service <a href="/matrix/">feature matrix</a>. The four status axes are independent and deep link to the same row anchors.</p></div>
+  ${renderAxisLegendHtml()}
   <div data-filter-scope="features-${escapeHtml(product.profile.id)}">
   ${filter}
   <div class="table-wrap"><table class="data-table feature-table">
-    <thead><tr><th>Service</th><th>Feature</th><th>Code lifecycle</th><th>Runtime/modes</th><th>Release availability / API contract</th><th>Verification/proof</th></tr></thead>
+    <thead><tr><th>Service</th><th>Feature</th>${renderAxisHeaderHtml()}<th>Deployment modes</th><th>API contract</th></tr></thead>
     <tbody data-filter-list="features">
 ${renderFeatureRows(rows, productNames, (_productId, featureId) => `feature/${featureId}`, false, showGate)}
     </tbody>
@@ -1084,10 +1052,13 @@ ${renderFeatureRows(rows, productNames, (_productId, featureId) => `feature/${fe
   </div>
   ${renderBrandPolicy(product.profile.listenerPolicy)}
 </section>
+${renderFiveFaceMap(product.faces)}
 ${specSections}
 ${featureSection}
+${renderRuntimeProbePanel(product.runtimeProbe, product.profile.id)}
+${renderProofEvidenceSection(product.evidence)}
 ${renderCapabilities(product.capabilities)}
-${renderConformance(product.conformance)}
+${renderConformanceSection(product.conformance)}
 ${renderCookbooks(product.cookbooks)}`;
   return renderShell(site, {
     title: `${product.profile.name} | ${site.profile.brand.name}`,
@@ -1125,11 +1096,16 @@ function renderLlms(site: LoadedSite): string {
       lines.push(`- [OpenAPI ${llmsText(spec.spec.label)}](openapi/${product.profile.id}/${spec.spec.id}.json)`);
     }
     lines.push(`- Operations: ${product.operations.length}`);
+    lines.push(
+      `- Five faces: ${product.faces.faces
+        .map((face) => `${llmsText(face.label)} ${llmsText(face.dispositionLabel)}`)
+        .join("; ")}`,
+    );
     if (product.featureMatrix) {
       lines.push(`- Features: ${product.featureMatrix.rows.length}`);
       for (const row of product.featureMatrix.rows) {
         lines.push(
-          `  - ${llmsText(row.feature.id)} ${llmsText(row.feature.title)} (${llmsText(row.feature.status)}; modes: ${llmsText(row.feature.modes.join(", "))})`,
+          `  - ${llmsText(row.feature.id)} ${llmsText(row.feature.title)} (lifecycle: ${llmsText(row.feature.lifecycle)}; release: ${llmsText(row.feature.releaseAvailability)}; proof: ${llmsText(row.feature.proof.label)}; runtime: ${llmsText(row.feature.runtime.label)}; modes: ${llmsText(row.feature.modes.join(", "))})`,
         );
       }
     }
@@ -1172,6 +1148,10 @@ function renderFeaturesCsv(site: LoadedSite): string {
       "title",
       "domain",
       "status",
+      "lifecycle",
+      "release_availability",
+      "verified_proof",
+      "runtime_capability",
       "modes",
       "api_operations",
       "unresolved_operations",
@@ -1189,6 +1169,10 @@ function renderFeaturesCsv(site: LoadedSite): string {
       feature.title,
       feature.domain,
       feature.status,
+      feature.lifecycle,
+      feature.releaseAvailability,
+      feature.proof.label,
+      feature.runtime.label,
       feature.modes.join("; "),
       linked.operations.map((operation) => operation.canonicalKey).join("; "),
       linked.unresolved.join("; "),

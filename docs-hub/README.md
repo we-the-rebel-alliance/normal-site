@@ -21,7 +21,7 @@ The profile uses `schema: "rebel.docs-profile/v1"` and contains:
 - `brand`: `id`, `name`, `domain`, `docsUrl`, `accentHex`, plus optional `tagline`, `logoText`, `supportUrl` and `themeCss`.
 - `products`: any subset of services. Each service declares `id`, `name`, `kind`, `tag`, `visibility`, `summary` and, for the selected audience, the matching input files.
 
-Existing `public-builder` and `private-engineering` profiles keep their current schema and behaviour. They select `specs`, optional `listenerPolicy`, optional `featureMatrix`, `capabilities`, `conformance` and `cookbooks`.
+Builder and engineering profiles can select `specs`, `listenerPolicy`, `release`, `featureMatrix`, `capabilities`, `conformance`, `runtimeProbe`, `evidence`, `faces` and `cookbooks`. See [offline release inputs](../docs-hub-release-inputs.md) for staging released contracts and plugin inputs.
 
 ### Audiences
 
@@ -117,6 +117,25 @@ Customer pages contain approved outcomes, setup steps, examples and limitations 
 
 The generator checks structure and evidence boundaries only. It does not prove that an approved claim is true for a live deployment. The operator must review wording, licences, digest provenance, host compatibility, observed availability, permissions and audience rights before distribution. A local build is never approval to publish. Use a fresh output directory for every audience and keep customer builds separate from builder and private builds.
 
+## Four independent status axes
+
+Feature rows keep four independent axes instead of one mixed status label:
+
+- **Code lifecycle**: `Active`, `Skeleton`, `Experimental`, `Deprecated` or `Removed`. A feature row uses `status`, `state` or `lifecycle` for this axis; any other value is refused before rendering.
+- **Release availability**: `Released`, `Limited` or `Conditional`, or `Unknown` when no release availability is declared. A product `release` object may declare `availability`, `tag` and `version`; a feature row may declare `releaseAvailability` or `release` to override it. A product tag alone never implies an availability class.
+- **Independently verified proof**: optional `bloodproof.evidence-summary/v1` acceptance records with `acceptance_verdict: "accepted"`, or signed `evals` scorecards. Evidence records live in a product `evidence` file or inline feature `proof` fields. Unsigned, self-attested, rejected, unverified or unrecognised records remain Not verified. A conformance report is never independent proof, even when all its checks pass. Private-engineering gates and witnesses remain visible as implementation evidence and are labelled as not independent proof.
+- **Live runtime capability**: `Unknown` unless a recorded capability probe grounds the feature. A product `runtimeProbe` file uses schema `rebel.runtime-probe/v1` with `endpoint` (`method`, `path`, `auth`), an ISO `observed_at`, and a `capabilities` list of identifiers or `{id, state}` records. A feature row links to a probe entry through `capability` or `capabilities`. A probe without its endpoint, path, authentication, timestamp or matching service is ungrounded, so every affected feature stays Unknown. Capability declarations in `capabilities` files do not establish live runtime capability.
+
+Deployment modes (`All`, `Local`, `One-Server`, `Cloud`) and the linked API contract are shown as context columns, not as status axes.
+
+## Five-face map
+
+A product may point `faces` at a JSON file with schema `rebel.faces/v1`. The file lists faces `http`, `sdk`, `cli`, `mcp` and `plugin` with an explicit disposition `direct`, `indirect`, `intentionally-absent` (also accepted as `absent`) or `unsupported`, plus an optional note. Duplicate faces or unknown dispositions are refused. Missing faces are reported as Unknown rather than assumed, and the product page always shows all five rows.
+
+## Conformance honesty
+
+`conformance` files accept checks arrays and plugin report shapes with `ok`, `unproven`, `findings` and `checks`. A failed check, error finding, `ok: false` or positive `unproven` count stays visible and makes the report ineligible as proof. Passing checks are report statuses only; they never set the independent proof axis to Verified.
+
 ## Theme and offline assets
 
 Every colour comes from ADR 0059 `tokens@1` `--brand-*` custom properties. `assets/hub.css` holds the canonical light and dark defaults; `assets/brand.css` holds the profile accent, contrast ink and optional `themeCss` override. `themeCss` accepts only `:root`, `[data-brand-mode=...]` and `@media (prefers-color-scheme: ...)` blocks declaring safe `--brand-*` values; comments, escapes, `url()`, `image-set()`, `expression()`, `data:`, `@import` and arbitrary selectors are rejected. A theme file is read only when the value names a file inside the input directory (or ends in `.css`). Fonts are copied from the repository's self-hosted Inter and OpenMono assets. No page asks an external font or script host, and the HTML ships a strict `script-src 'self'` CSP with no inline script.
@@ -140,10 +159,14 @@ It stays stable when a document omits `operationId`. Local JSON Pointer referenc
 - internal source paths (including `./` and bracket/assignment prefixes), local filesystem paths, repository blob/commit/tree links, raw GitHub links or full commit hashes;
 - duplicate JSON keys or symlinks that escape the input directory.
 
-`private-engineering` accepts those inputs and renders the published verification gate, source path and witnesses in the feature matrix.
+`private-engineering` accepts those inputs and renders the published verification gate, source path and witnesses in the feature matrix. They remain labelled as implementation evidence and never populate the independently verified proof axis. New `release`, `runtimeProbe`, `evidence` and `faces` inputs pass through the same public-builder allowlist scan.
 
 ## Tests and fixtures
 
+<<<<<<< HEAD
 `scripts/docs-hub.test.ts` runs offline against compact representative fixtures under `scripts/fixtures/docs-hub/`. The fixtures cover identity without `operationId`, models Path Item aliases, artifacts with Studio-only browser data and feature matrix rows, messaging with relay and daemon specifications, and the customer projection for identity and models. The tests build the same four-service builder hub under two unrelated brand profiles, build the customer projection under two brands, and check that each public brand contains no other brand name and no external host. Adversarial tests cover missing or altered customer approval, edition mismatches, unknown fields, empty sections, evidence strings, symlink escapes, duplicate keys and isolation from other audience files.
+=======
+`scripts/docs-hub.test.ts` and `scripts/docs-hub/status-axes.test.ts` run offline against compact representative fixtures under `scripts/fixtures/docs-hub/`. The fixtures cover identity without `operationId`, models Path Item aliases, artifacts with Studio-only browser data and feature matrix rows, and messaging with relay and daemon specifications. They also include a grounded runtime probe, a five-face map, accepted, unverified and unsigned proof records, a conditional conformance check and private implementation evidence. The tests build the same four-service hub under two unrelated brand profiles and check that the public brand contains no other brand name and no external host.
+>>>>>>> 9cae043 (Harden docs hub four-axis honesty and five-face map)
 
 The optional `scripts/docs-hub/live.ts` script fetches the current builder documents from GitHub with `gh api` and checks the real operation counts and alias resolution. It is not part of the offline test suite.

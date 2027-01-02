@@ -12,6 +12,23 @@ import {
   type SecuritySchemeView,
   type SpecDocument,
 } from "./openapi.ts";
+import {
+  deriveFeatureAxisFields,
+  enrichFeatureAxes,
+  parseConformanceReport,
+  parseEvidenceReport,
+  parseProductRelease,
+  parseRuntimeProbe,
+  type ConformanceCheckView,
+  type ConformanceReport,
+  type EvidenceReport,
+  type ProofView,
+  type ReleaseAvailability,
+  type RuntimeCapabilityView,
+  type RuntimeProbe,
+  type ProductRelease,
+} from "./status-axes.ts";
+import { emptyFiveFaceMap, parseFacesReport, type FiveFaceMap } from "./five-faces.ts";
 
 export type Audience = "customer" | "public-builder" | "private-engineering";
 export type ProductKind = "service" | "platform" | "plugin";
@@ -91,10 +108,14 @@ export interface ProductProfile {
   readonly visibility: Visibility;
   readonly summary: string;
   readonly listenerPolicy?: unknown;
+  readonly release?: ProductRelease;
   readonly specs: readonly SpecProfile[];
   readonly featureMatrix?: { readonly file: string };
   readonly capabilities?: { readonly file: string };
   readonly conformance?: { readonly file: string };
+  readonly runtimeProbe?: { readonly file: string };
+  readonly evidence?: { readonly file: string };
+  readonly faces?: { readonly file: string };
   readonly cookbooks?: readonly CookbookProfile[];
   readonly customer?: { readonly file: string };
 }
@@ -113,6 +134,13 @@ export interface FeatureRow {
   readonly domain: string;
   readonly domainTitle: string;
   readonly status: string;
+  readonly lifecycle: string;
+  readonly releaseAvailability: ReleaseAvailability;
+  readonly releaseTag?: string;
+  readonly releaseVersion?: string;
+  readonly capabilityIds: readonly string[];
+  readonly proof: ProofView;
+  readonly runtime: RuntimeCapabilityView;
   readonly modes: readonly string[];
   readonly openapiOps: readonly string[];
   readonly notes: string;
@@ -146,11 +174,7 @@ export interface CapabilityView {
   readonly status?: string;
 }
 
-export interface ConformanceView {
-  readonly name: string;
-  readonly status: string;
-  readonly note: string;
-}
+export type ConformanceView = ConformanceCheckView;
 
 export interface CookbookView {
   readonly title: string;
@@ -173,7 +197,10 @@ export interface LoadedProduct {
   readonly operations: readonly Operation[];
   readonly featureMatrix?: FeatureMatrix;
   readonly capabilities: readonly CapabilityView[];
-  readonly conformance: readonly ConformanceView[];
+  readonly conformance: ConformanceReport;
+  readonly runtimeProbe?: RuntimeProbe;
+  readonly evidence?: EvidenceReport;
+  readonly faces: FiveFaceMap;
   readonly cookbooks: readonly CookbookView[];
   readonly customer?: CustomerContent;
 }
@@ -375,7 +402,9 @@ export function validateProfile(raw: unknown): DocsProfile {
         ...(contractMajor !== undefined ? { contractMajor } : {}),
       };
     });
-    const fileBox = (key: "featureMatrix" | "capabilities" | "conformance") => {
+    const fileBox = (
+      key: "featureMatrix" | "capabilities" | "conformance" | "runtimeProbe" | "evidence" | "faces",
+    ) => {
       const value = entry[key];
       if (value === undefined) return undefined;
       need(isRecord(value), `Invalid ${key} for ${id}`);
@@ -394,9 +423,13 @@ export function validateProfile(raw: unknown): DocsProfile {
         };
       });
     }
+    const release = parseProductRelease(entry.release, id);
     const featureMatrix = fileBox("featureMatrix");
     const capabilities = fileBox("capabilities");
     const conformance = fileBox("conformance");
+    const runtimeProbe = fileBox("runtimeProbe");
+    const evidence = fileBox("evidence");
+    const faces = fileBox("faces");
     return {
       id,
       name: needString(entry.name, `${id}.name`),
@@ -405,10 +438,14 @@ export function validateProfile(raw: unknown): DocsProfile {
       visibility,
       summary: needString(entry.summary, `${id}.summary`),
       ...(entry.listenerPolicy !== undefined ? { listenerPolicy: entry.listenerPolicy } : {}),
+      ...(release ? { release } : {}),
       specs,
       ...(featureMatrix ? { featureMatrix } : {}),
       ...(capabilities ? { capabilities } : {}),
       ...(conformance ? { conformance } : {}),
+      ...(runtimeProbe ? { runtimeProbe } : {}),
+      ...(evidence ? { evidence } : {}),
+      ...(faces ? { faces } : {}),
       ...(cookbooks ? { cookbooks } : {}),
     };
   });
@@ -881,7 +918,8 @@ function loadFeatureMatrixRaw(
     need(!ids.has(id), `${context}: duplicate feature id ${id}`);
     ids.add(id);
     const title = needString(entry.title ?? entry.name, `${context}.title`);
-    const status = needString(entry.status ?? entry.state, `${context}.status`);
+    const axes = deriveFeatureAxisFields(entry, context);
+    const status = axes.lifecycle;
     const domain = optionalString(entry.domain ?? entry.area, `${context}.domain`) ?? "general";
     const modes = cleanModes(entry.modes ?? entry.mode, context);
     const openapiOps = collectOperationRefs(
@@ -912,6 +950,13 @@ function loadFeatureMatrixRaw(
       domain,
       domainTitle: domainTitles.get(domain) ?? domain,
       status,
+      lifecycle: axes.lifecycle,
+      releaseAvailability: axes.releaseAvailability,
+      ...(axes.releaseTag ? { releaseTag: axes.releaseTag } : {}),
+      ...(axes.releaseVersion ? { releaseVersion: axes.releaseVersion } : {}),
+      capabilityIds: axes.capabilityIds,
+      proof: axes.proof,
+      runtime: axes.runtime,
       modes,
       openapiOps,
       notes,
@@ -993,31 +1038,43 @@ function loadConformance(
   productId: string,
   file: string,
   audience: Audience,
-): ConformanceView[] {
+): ConformanceReport {
   const { value } = readJsonFile(inputDir, file, `${productId}.conformance`);
   if (audience === "public-builder") assertPublicSafe(value, file);
-  let entries: unknown[] = [];
-  if (Array.isArray(value)) entries = value;
-  else if (isRecord(value)) {
-    for (const key of ["checks", "cases", "results", "conformance"]) {
-      if (Array.isArray(value[key])) {
-        entries = value[key] as unknown[];
-        break;
-      }
-    }
-  }
-  return entries.flatMap((entry): ConformanceView[] => {
-    if (!isRecord(entry)) return [];
-    const name = optionalString(entry.name ?? entry.title ?? entry.id, `${file}.check.name`);
-    if (!name) return [];
-    return [
-      {
-        name,
-        status: optionalString(entry.status ?? entry.result, `${file}.check.status`) ?? "unknown",
-        note: optionalString(entry.note ?? entry.description, `${file}.check.note`) ?? "",
-      },
-    ];
-  });
+  return parseConformanceReport(value, file);
+}
+
+function loadRuntimeProbe(
+  inputDir: string,
+  productId: string,
+  file: string,
+  audience: Audience,
+): RuntimeProbe {
+  const { value } = readJsonFile(inputDir, file, `${productId}.runtimeProbe`);
+  if (audience === "public-builder") assertPublicSafe(value, file);
+  return parseRuntimeProbe(value, productId, file);
+}
+
+function loadEvidence(
+  inputDir: string,
+  productId: string,
+  file: string,
+  audience: Audience,
+): EvidenceReport {
+  const { value } = readJsonFile(inputDir, file, `${productId}.evidence`);
+  if (audience === "public-builder") assertPublicSafe(value, file);
+  return parseEvidenceReport(value, file);
+}
+
+function loadFaces(
+  inputDir: string,
+  productId: string,
+  file: string,
+  audience: Audience,
+): FiveFaceMap {
+  const { value } = readJsonFile(inputDir, file, `${productId}.faces`);
+  if (audience === "public-builder") assertPublicSafe(value, file);
+  return parseFacesReport(value, file);
 }
 
 function loadCookbook(
@@ -1289,15 +1346,30 @@ export function loadSite(profileRaw: unknown, inputDir: string): LoadedSite {
         ),
       );
     }
+    const runtimeProbe = product.runtimeProbe
+      ? loadRuntimeProbe(inputDir, product.id, product.runtimeProbe.file, audience)
+      : undefined;
+    const evidence = product.evidence
+      ? loadEvidence(inputDir, product.id, product.evidence.file, audience)
+      : undefined;
+    const faces = product.faces
+      ? loadFaces(inputDir, product.id, product.faces.file, audience)
+      : emptyFiveFaceMap();
     let featureMatrix: FeatureMatrix | undefined;
     if (product.featureMatrix) {
       const { matrix } = loadFeatureMatrixRaw(inputDir, product.id, product.featureMatrix.file, audience);
       const index = indexOperations(operations);
       const rows: LinkedFeature[] = matrix.rows.map((feature) => {
+        const enriched = enrichFeatureAxes(feature, {
+          productId: product.id,
+          ...(product.release ? { release: product.release } : {}),
+          ...(runtimeProbe ? { runtimeProbe } : {}),
+          ...(evidence ? { evidence } : {}),
+        });
         const operationsForFeature: Operation[] = [];
         const unresolved: string[] = [];
         const seenKeys = new Set<string>();
-        for (const reference of feature.openapiOps) {
+        for (const reference of enriched.openapiOps) {
           const matches = resolveOperationReference(reference, index);
           if (matches.length === 0) unresolved.push(reference);
           for (const operation of matches) {
@@ -1306,7 +1378,7 @@ export function loadSite(profileRaw: unknown, inputDir: string): LoadedSite {
             operationsForFeature.push(operation);
           }
         }
-        return { feature, operations: operationsForFeature, unresolved };
+        return { feature: enriched, operations: operationsForFeature, unresolved };
       });
       featureMatrix = {
         schema: matrix.schema,
@@ -1320,7 +1392,7 @@ export function loadSite(profileRaw: unknown, inputDir: string): LoadedSite {
       : [];
     const conformance = product.conformance
       ? loadConformance(inputDir, product.id, product.conformance.file, audience)
-      : [];
+      : parseConformanceReport([], `${product.id}.conformance`);
     const cookbooks = (product.cookbooks ?? []).map((cookbook) =>
       loadCookbook(inputDir, product.id, cookbook, audience),
     );
@@ -1331,6 +1403,9 @@ export function loadSite(profileRaw: unknown, inputDir: string): LoadedSite {
       ...(featureMatrix ? { featureMatrix } : {}),
       capabilities,
       conformance,
+      ...(runtimeProbe ? { runtimeProbe } : {}),
+      ...(evidence ? { evidence } : {}),
+      faces,
       cookbooks,
     };
   });

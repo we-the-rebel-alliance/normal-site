@@ -19,6 +19,11 @@
       "tag": "v0.0.12",
       "visibility": "public",
       "summary": "Brand-neutral OIDC issuer, cross-client host broker, projects, agents, grants and audit.",
+      "release": {
+        "availability": "Released",
+        "tag": "v0.0.12",
+        "version": "0.0.12"
+      },
       "listenerPolicy": {
         "label": "HTTPS issuer listener",
         "boundary": "Public discovery and probe routes share one origin with authenticated account and project routes.",
@@ -45,6 +50,15 @@
       },
       "conformance": {
         "file": "identity.conformance.json"
+      },
+      "runtimeProbe": {
+        "file": "identity.runtime.json"
+      },
+      "evidence": {
+        "file": "identity.evidence.json"
+      },
+      "faces": {
+        "file": "identity.faces.json"
       },
       "cookbooks": [
         {
