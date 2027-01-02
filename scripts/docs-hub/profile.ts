@@ -647,6 +647,7 @@ const SCHEMA_OBJECT_KEYWORDS = new Set([
   "$vocabulary",
   "$comment",
   "$defs",
+  "definitions",
   "title",
   "description",
   "default",
@@ -683,6 +684,7 @@ const SCHEMA_OBJECT_KEYWORDS = new Set([
   "patternProperties",
   "additionalProperties",
   "unevaluatedProperties",
+  "unevaluatedItems",
   "dependentSchemas",
   "dependentRequired",
   "propertyNames",
@@ -705,32 +707,174 @@ const SCHEMA_OBJECT_KEYWORDS = new Set([
 
 const SCHEMA_TYPES = new Set(["object", "array", "string", "number", "integer", "boolean", "null"]);
 
-function isGenuineSchemaObject(value: unknown): value is Record<string, unknown> {
+function isGenuineSchemaObject(
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+): value is Record<string, unknown> {
   if (!isRecord(value)) return false;
-  for (const key of Object.keys(value)) {
-    if (!SCHEMA_OBJECT_KEYWORDS.has(key)) return false;
-  }
-  if (Object.prototype.hasOwnProperty.call(value, "type")) {
-    const type = value.type;
-    if (typeof type === "string") {
-      if (!SCHEMA_TYPES.has(type)) return false;
-    } else if (Array.isArray(type)) {
-      if (type.length === 0 || !type.every((item) => typeof item === "string" && SCHEMA_TYPES.has(item))) {
+  if (seen.has(value)) return true;
+  seen.add(value);
+  try {
+    for (const key of Object.keys(value)) {
+      if (!SCHEMA_OBJECT_KEYWORDS.has(key)) return false;
+    }
+    const has = (key: string) => Object.prototype.hasOwnProperty.call(value, key);
+    if (has("type")) {
+      const type = value.type;
+      if (typeof type === "string") {
+        if (!SCHEMA_TYPES.has(type)) return false;
+      } else if (Array.isArray(type)) {
+        if (
+          type.length === 0 ||
+          !type.every((item) => typeof item === "string" && SCHEMA_TYPES.has(item)) ||
+          new Set(type).size !== type.length
+        ) {
+          return false;
+        }
+      } else {
         return false;
       }
-    } else {
+    }
+    for (const key of ["deprecated", "readOnly", "writeOnly", "nullable", "uniqueItems"]) {
+      if (has(key) && typeof value[key] !== "boolean") return false;
+    }
+    for (const key of [
+      "$schema",
+      "$id",
+      "$ref",
+      "$anchor",
+      "$dynamicRef",
+      "$dynamicAnchor",
+      "$comment",
+      "title",
+      "description",
+      "pattern",
+      "format",
+      "contentEncoding",
+      "contentMediaType",
+    ]) {
+      if (has(key) && typeof value[key] !== "string") return false;
+    }
+    for (const key of ["maximum", "exclusiveMaximum", "minimum", "exclusiveMinimum"]) {
+      if (has(key) && (typeof value[key] !== "number" || !Number.isFinite(value[key]))) return false;
+    }
+    if (has("multipleOf")) {
+      const multipleOf = value.multipleOf;
+      if (typeof multipleOf !== "number" || !Number.isFinite(multipleOf) || multipleOf <= 0) return false;
+    }
+    for (const key of [
+      "maxLength",
+      "minLength",
+      "maxItems",
+      "minItems",
+      "maxContains",
+      "minContains",
+      "maxProperties",
+      "minProperties",
+    ]) {
+      const raw = value[key];
+      if (has(key) && !(typeof raw === "number" && Number.isInteger(raw) && raw >= 0)) return false;
+    }
+    if (has("enum") && (!Array.isArray(value.enum) || value.enum.length === 0)) return false;
+    if (has("examples") && !Array.isArray(value.examples)) return false;
+    if (has("required")) {
+      if (
+        !Array.isArray(value.required) ||
+        !value.required.every((item) => typeof item === "string")
+      ) {
+        return false;
+      }
+    }
+    if (has("dependentRequired")) {
+      if (!isRecord(value.dependentRequired)) return false;
+      for (const entry of Object.values(value.dependentRequired)) {
+        if (!Array.isArray(entry) || !entry.every((item) => typeof item === "string")) return false;
+      }
+    }
+    for (const key of [
+      "properties",
+      "patternProperties",
+      "dependentSchemas",
+      "$defs",
+      "definitions",
+    ]) {
+      if (!has(key)) continue;
+      const map = value[key];
+      if (!isRecord(map)) return false;
+      for (const child of Object.values(map)) {
+        if (!(typeof child === "boolean" || isGenuineSchemaObject(child, seen))) return false;
+      }
+    }
+    for (const key of [
+      "additionalProperties",
+      "unevaluatedProperties",
+      "unevaluatedItems",
+      "additionalItems",
+      "contains",
+      "propertyNames",
+      "not",
+      "if",
+      "then",
+      "else",
+      "contentSchema",
+    ]) {
+      if (!has(key)) continue;
+      const child = value[key];
+      if (!(typeof child === "boolean" || isGenuineSchemaObject(child, seen))) return false;
+    }
+    if (has("items")) {
+      const items = value.items;
+      if (typeof items === "boolean" || isGenuineSchemaObject(items, seen)) {
+        // Valid single schema.
+      } else if (Array.isArray(items)) {
+        for (const child of items) {
+          if (!(typeof child === "boolean" || isGenuineSchemaObject(child, seen))) return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    if (has("prefixItems")) {
+      const prefixItems = value.prefixItems;
+      if (!Array.isArray(prefixItems)) return false;
+      for (const child of prefixItems) {
+        if (!(typeof child === "boolean" || isGenuineSchemaObject(child, seen))) return false;
+      }
+    }
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      if (!has(key)) continue;
+      const list = value[key];
+      if (!Array.isArray(list) || list.length === 0) return false;
+      for (const child of list) {
+        if (!(typeof child === "boolean" || isGenuineSchemaObject(child, seen))) return false;
+      }
+    }
+    if (has("discriminator")) {
+      const discriminator = value.discriminator;
+      if (!isRecord(discriminator) || typeof discriminator.propertyName !== "string") return false;
+      if (discriminator.mapping !== undefined) {
+        if (!isRecord(discriminator.mapping)) return false;
+        if (!Object.values(discriminator.mapping).every((item) => typeof item === "string")) return false;
+      }
+    }
+    if (has("externalDocs")) {
+      const externalDocs = value.externalDocs;
+      if (
+        !isRecord(externalDocs) ||
+        typeof externalDocs.url !== "string" ||
+        (externalDocs.description !== undefined && typeof externalDocs.description !== "string")
+      ) {
+        return false;
+      }
+    }
+    if (has("xml") && !isRecord(value.xml)) return false;
+    if (has("x-internal") && !(typeof value["x-internal"] === "boolean" || typeof value["x-internal"] === "string")) {
       return false;
     }
+    return true;
+  } finally {
+    seen.delete(value);
   }
-  if (Object.prototype.hasOwnProperty.call(value, "properties") && !isRecord(value.properties)) return false;
-  if (Object.prototype.hasOwnProperty.call(value, "enum") && !Array.isArray(value.enum)) return false;
-  if (Object.prototype.hasOwnProperty.call(value, "required")) {
-    if (!Array.isArray(value.required) || !value.required.every((item) => typeof item === "string")) return false;
-  }
-  for (const key of ["title", "description", "pattern", "format", "contentEncoding", "contentMediaType"]) {
-    if (Object.prototype.hasOwnProperty.call(value, key) && typeof value[key] !== "string") return false;
-  }
-  return true;
 }
 
 /** Record schema objects used as `visibility` property values in genuine Schema Object property maps. */
@@ -852,7 +996,10 @@ function collectOpenApiSchemaPropertyValues(document: Record<string, unknown>): 
     if (isRecord(operation.callbacks)) {
       for (const [name, callback] of Object.entries(operation.callbacks)) {
         if (isExtensionKey(name) || !isRecord(callback)) continue;
-        for (const expression of Object.values(callback)) visitPathItem(expression);
+        for (const [expression, pathItem] of Object.entries(callback)) {
+          if (isExtensionKey(expression)) continue;
+          visitPathItem(pathItem);
+        }
       }
     }
   };
@@ -894,7 +1041,10 @@ function collectOpenApiSchemaPropertyValues(document: Record<string, unknown>): 
     if (isRecord(components.callbacks)) {
       for (const [name, callback] of Object.entries(components.callbacks)) {
         if (isExtensionKey(name) || !isRecord(callback)) continue;
-        for (const expression of Object.values(callback)) visitPathItem(expression);
+        for (const [expression, pathItem] of Object.entries(callback)) {
+          if (isExtensionKey(expression)) continue;
+          visitPathItem(pathItem);
+        }
       }
     }
     collectMap(components.pathItems, visitPathItem);
