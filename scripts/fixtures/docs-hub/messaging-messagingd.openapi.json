@@ -1,0 +1,1630 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "messagingd local API",
+    "version": "0.0.10",
+    "description": "The daemon's local API described in OpenAPI 3.1, generated from `IPC_METHODS` and `METHOD_POLICY` (spec §8.2). Never edit this document by hand: run `npm run openapi -w @messaging/core` and commit the result.\n\nThe daemon serves this API as HTTP/2 with prior knowledge on its local sockets, a Unix socket or a Windows named pipe: one operation for each `IPC_METHODS` entry at `POST /v1/<method>`, the method's params as the request body and its result as the 200 response. `GET /v1/hello` is the daemon's hello and `GET /v1/events` its connection's Server-Sent Events stream. The status carries the error class and the body's `data.code` is what a client branches on.\n\nEvent payloads are in `components`, under `Event`.",
+    "license": {
+      "name": "MIT"
+    }
+  },
+  "tags": [
+    {
+      "name": "agent",
+      "description": "The agent tier: the methods an agent-facing client may call."
+    },
+    {
+      "name": "human",
+      "description": "The human tier: the person's reads, their own lines and conversation upkeep."
+    },
+    {
+      "name": "admin",
+      "description": "The admin tier: this device and the daemon."
+    },
+    {
+      "name": "transport",
+      "description": "The two transport operations: the hello and the event stream."
+    }
+  ],
+  "paths": {
+    "/v1/device.status": {
+      "post": {
+        "operationId": "device.status",
+        "summary": "device.status",
+        "tags": [
+          "agent"
+        ],
+        "x-messaging-tier": "agent",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/device.status.params"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The method's result, as the daemon returns it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/device.status.result"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The daemon's refusal: a Messaging error, or a JSON-RPC request error. Branch on the body's code, never on the status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/device.bind": {
+      "post": {
+        "operationId": "device.bind",
+        "summary": "device.bind",
+        "tags": [
+          "agent"
+        ],
+        "x-messaging-tier": "agent",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/device.bind.params"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The method's result, as the daemon returns it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/device.bind.result"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The daemon's refusal: a Messaging error, or a JSON-RPC request error. Branch on the body's code, never on the status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/inbox.list": {
+      "post": {
+        "operationId": "inbox.list",
+        "summary": "inbox.list",
+        "tags": [
+          "agent"
+        ],
+        "x-messaging-tier": "agent",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/inbox.list.params"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The method's result, as the daemon returns it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/inbox.list.result"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The daemon's refusal: a Messaging error, or a JSON-RPC request error. Branch on the body's code, never on the status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/task.create": {
+      "post": {
+        "operationId": "task.create",
+        "summary": "task.create",
+        "tags": [
+          "agent"
+        ],
+        "x-messaging-tier": "agent",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/task.create.params"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The method's result, as the daemon returns it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/task.create.result"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The daemon's refusal: a Messaging error, or a JSON-RPC request error. Branch on the body's code, never on the status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ask.create": {
+      "post": {
+        "operationId": "ask.create",
+        "summary": "ask.create",
+        "tags": [
+          "agent"
+        ],
+        "x-messaging-tier": "agent",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ask.create.params"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The method's result, as the daemon returns it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ask.create.result"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The daemon's refusal: a Messaging error, or a JSON-RPC request error. Branch on the body's code, never on the status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/daemon.status": {
+      "post": {
+        "operationId": "daemon.status",
+        "summary": "daemon.status",
+        "tags": [
+          "agent"
+        ],
+        "x-messaging-tier": "agent",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/daemon.status.params"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The method's result, as the daemon returns it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/daemon.status.result"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The daemon's refusal: a Messaging error, or a JSON-RPC request error. Branch on the body's code, never on the status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ErrorResponse": {
+        "description": "A refusal: a Messaging error (`code` -32000 with `data.code`), or a JSON-RPC request error.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/MessagingError"
+          },
+          {
+            "$ref": "#/components/schemas/RpcError"
+          }
+        ]
+      },
+      "RpcError": {
+        "description": "A JSON-RPC request error, for a request the daemon could not read: a malformed body, an unknown method or params, or an internal failure.",
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              -32700,
+              -32603,
+              -32602,
+              -32601,
+              -32600
+            ],
+            "description": "The standard JSON-RPC error code."
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "A sentence for a person; it never carries a body, a key or a secret."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MessagingError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "number",
+            "const": -32000,
+            "description": "The JSON-RPC error code for a Messaging refusal."
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "A sentence for a person; it never carries a body, a key or a secret."
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "invalid_request",
+                  "not_member",
+                  "bad_signature",
+                  "unknown_session",
+                  "ambiguous_address",
+                  "no_recipients",
+                  "unknown_address",
+                  "refused",
+                  "declined",
+                  "request_required",
+                  "peer_outdated",
+                  "rate_limited",
+                  "over_quota",
+                  "conversation_full",
+                  "relay_refused",
+                  "loop_guard",
+                  "too_large",
+                  "secret_refused",
+                  "expired",
+                  "duplicate",
+                  "relay_unavailable",
+                  "relay_outdated",
+                  "not_ready",
+                  "not_found",
+                  "invalid_state",
+                  "forbidden",
+                  "guarded_turn",
+                  "roster_conflict",
+                  "invite_invalid",
+                  "no_identity",
+                  "binding_invalid",
+                  "host_unavailable",
+                  "log_conflict",
+                  "conv_conflict",
+                  "conflict",
+                  "stale_epoch",
+                  "device_limit",
+                  "admission_required",
+                  "admission_invalid",
+                  "directory_inconsistent",
+                  "unknown_device",
+                  "directory_unavailable",
+                  "login_unsupported",
+                  "login_denied",
+                  "grant_invalid",
+                  "daemon_unavailable",
+                  "daemon_mismatch",
+                  "daemon_changed",
+                  "store_refused",
+                  "internal",
+                  "cancelled"
+                ],
+                "description": "The Messaging error code (spec §13)."
+              },
+              "retryAt": {
+                "description": "The epoch-ms instant the thing that refused frees, when the method names one.",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "limit": {
+                "description": "The rate the counter that bound allows, with `used` and `window`.",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "used": {
+                "description": "How much of `limit` is spent in `window`.",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "window": {
+                "description": "The window `limit` and `used` are measured over.",
+                "type": "string",
+                "enum": [
+                  "hour",
+                  "day"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "additionalProperties": false,
+            "description": "The Messaging code, and the pace of a paced refusal: `limit`, `used` and `window` are present together or not at all."
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "additionalProperties": false,
+        "description": "A Messaging refusal: the error object of the daemon's local API, with `code` -32000 and `data.code`."
+      },
+      "ask.create.result": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "cid": {
+            "type": "string",
+            "pattern": "^(?:[ds]_[a-z2-7]{26}|c_[0-7][0-9A-HJKMNP-TV-Z]{25})$"
+          },
+          "event": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "the ask line"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "held"
+            ],
+            "description": "held: kept on this device for the person's pace, and sent when it frees"
+          }
+        },
+        "required": [
+          "taskId",
+          "cid",
+          "event",
+          "stage"
+        ],
+        "additionalProperties": false
+      },
+      "ask.create.params": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40000
+          },
+          "subject": {
+            "description": "a one-line subject shown above the text",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "clientId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "key",
+          "text",
+          "clientId"
+        ],
+        "additionalProperties": false
+      },
+      "task.create.result": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "results": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "to": {
+                      "type": "string",
+                      "pattern": "^(?:[a-z][a-z0-9-]{0,31}|p_[a-z2-7]{26})\\/[a-z0-9][a-z0-9._-]{0,63}@[a-z0-9][a-z0-9-]{0,31}$"
+                    },
+                    "envelopeId": {
+                      "type": "string",
+                      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+                    },
+                    "messageId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "taskId": {
+                      "type": "string",
+                      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+                    },
+                    "contextId": {
+                      "type": "string",
+                      "maxLength": 128
+                    },
+                    "stage": {
+                      "type": "string",
+                      "enum": [
+                        "accepted",
+                        "relayed",
+                        "delivered",
+                        "held",
+                        "handed_to_agent",
+                        "read",
+                        "replied",
+                        "rejected",
+                        "expired"
+                      ]
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_request",
+                        "not_member",
+                        "bad_signature",
+                        "unknown_session",
+                        "ambiguous_address",
+                        "no_recipients",
+                        "unknown_address",
+                        "refused",
+                        "declined",
+                        "request_required",
+                        "peer_outdated",
+                        "rate_limited",
+                        "over_quota",
+                        "conversation_full",
+                        "relay_refused",
+                        "loop_guard",
+                        "too_large",
+                        "secret_refused",
+                        "expired",
+                        "duplicate",
+                        "relay_unavailable",
+                        "relay_outdated",
+                        "not_ready",
+                        "not_found",
+                        "invalid_state",
+                        "forbidden",
+                        "guarded_turn",
+                        "roster_conflict",
+                        "invite_invalid",
+                        "no_identity",
+                        "binding_invalid",
+                        "host_unavailable",
+                        "log_conflict",
+                        "conv_conflict",
+                        "conflict",
+                        "stale_epoch",
+                        "device_limit",
+                        "admission_required",
+                        "admission_invalid",
+                        "directory_inconsistent",
+                        "unknown_device",
+                        "directory_unavailable",
+                        "login_unsupported",
+                        "login_denied",
+                        "grant_invalid",
+                        "daemon_unavailable",
+                        "daemon_mismatch",
+                        "daemon_changed",
+                        "store_refused",
+                        "internal",
+                        "cancelled"
+                      ]
+                    },
+                    "expect": {
+                      "type": "string",
+                      "enum": [
+                        "next_turn",
+                        "wake",
+                        "next_prompt",
+                        "on_read",
+                        "kept",
+                        "offline",
+                        "on_consent"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "to",
+                    "envelopeId",
+                    "messageId",
+                    "contextId",
+                    "stage"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "results"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "type": "string",
+                "const": "held"
+              },
+              "code": {
+                "type": "string",
+                "const": "audience"
+              },
+              "expect": {
+                "type": "string",
+                "const": "on_consent"
+              }
+            },
+            "required": [
+              "stage",
+              "code",
+              "expect"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "task.create.params": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "parts": {
+            "minItems": 1,
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "raw": {
+                  "description": "base64 bytes",
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "data": {},
+                "metadata": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "filename": {
+                  "type": "string",
+                  "maxLength": 255
+                },
+                "mediaType": {
+                  "type": "string",
+                  "maxLength": 255
+                }
+              }
+            }
+          },
+          "contextId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "replyTo": {
+            "type": "string",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "messageId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "metadata": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "extensions": {
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "referenceTaskIds": {
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+            }
+          },
+          "wake": {
+            "type": "boolean"
+          },
+          "origin": {
+            "type": "object",
+            "properties": {
+              "execution": {
+                "type": "string",
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+              },
+              "message": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"
+              },
+              "toolCall": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"
+              }
+            },
+            "required": [
+              "execution"
+            ],
+            "additionalProperties": false
+          },
+          "onBehalfOf": {
+            "type": "object",
+            "properties": {
+              "taskId": {
+                "type": "string",
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+              },
+              "scope": {
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._:/-]{0,63}$"
+                }
+              },
+              "maxDepth": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4
+              }
+            },
+            "required": [
+              "taskId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "key",
+          "to",
+          "parts"
+        ],
+        "additionalProperties": false
+      },
+      "device.bind.result": {
+        "type": "object",
+        "properties": {
+          "person": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+              },
+              {
+                "type": "string",
+                "pattern": "^p_[a-z2-7]{26}$"
+              }
+            ]
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "Ed25519 public key of a machine, base64url"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "person",
+          "device",
+          "seq"
+        ],
+        "additionalProperties": false
+      },
+      "device.bind.params": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 8192,
+            "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+          },
+          "label": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "host-device",
+              "laptop",
+              "server",
+              "browser",
+              "other"
+            ]
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "additionalProperties": false
+      },
+      "daemon.status.result": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "home": {
+            "type": "string"
+          },
+          "identity": {
+            "type": "object",
+            "properties": {
+              "device": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "description": "Ed25519 public key of a machine, base64url"
+              },
+              "person": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^p_[a-z2-7]{26}$"
+                  }
+                ]
+              },
+              "label": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+              }
+            },
+            "required": [
+              "device",
+              "person",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "team": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "description": "Team id: SHA-256 of the canonical genesis entry, base64url"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "admin",
+                  "member"
+                ]
+              },
+              "head": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "hash": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "SHA-256 digest, base64url"
+                  }
+                },
+                "required": [
+                  "seq",
+                  "hash"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "role",
+              "head"
+            ],
+            "additionalProperties": false
+          },
+          "relay": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "connected": {
+                "type": "boolean"
+              },
+              "lastError": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "features": {
+                "maxItems": 32,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              }
+            },
+            "required": [
+              "connected"
+            ],
+            "additionalProperties": false
+          },
+          "sessions": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "staleHeads": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cid": {
+                  "type": "string",
+                  "pattern": "^(?:[ds]_[a-z2-7]{26}|c_[0-7][0-9A-HJKMNP-TV-Z]{25})$"
+                },
+                "seq": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "signedAt": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "cid",
+                "seq",
+                "signedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "selfLogOneWay": {
+            "type": "boolean",
+            "const": true
+          },
+          "divergence": {
+            "type": "object",
+            "properties": {
+              "device": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "description": "Ed25519 public key of a machine, base64url"
+              },
+              "person": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^p_[a-z2-7]{26}$"
+                  }
+                ]
+              },
+              "seq": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "ours": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "description": "SHA-256 digest, base64url"
+              },
+              "theirs": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "description": "SHA-256 digest, base64url"
+              },
+              "at": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+              }
+            },
+            "required": [
+              "device",
+              "person",
+              "seq",
+              "ours",
+              "theirs",
+              "at",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "alarm": {
+            "type": "string",
+            "enum": [
+              "restored",
+              "keys_missing"
+            ]
+          },
+          "directory": {
+            "type": "object",
+            "properties": {
+              "realm": {
+                "type": "string",
+                "enum": [
+                  "roster",
+                  "directory"
+                ]
+              },
+              "device": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "description": "Ed25519 public key of a machine, base64url"
+              },
+              "binding": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "bound",
+                  "attest-due",
+                  "removed",
+                  "replace"
+                ]
+              },
+              "person": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^p_[a-z2-7]{26}$"
+                  }
+                ]
+              },
+              "label": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+              },
+              "sth": {
+                "type": "object",
+                "properties": {
+                  "size": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "root": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "SHA-256 digest, base64url"
+                  },
+                  "ts": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "size",
+                  "root",
+                  "ts"
+                ],
+                "additionalProperties": false
+              },
+              "alarm": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "directory",
+                      "restored"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "at": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason",
+                  "at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "realm",
+              "binding"
+            ],
+            "additionalProperties": false
+          },
+          "logFailing": {
+            "type": "object",
+            "properties": {
+              "since": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "code": {
+                "type": "string",
+                "maxLength": 32
+              }
+            },
+            "required": [
+              "since",
+              "code"
+            ],
+            "additionalProperties": false
+          },
+          "outbox": {
+            "type": "object",
+            "properties": {
+              "failed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "waiting": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "clockOff": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "failed",
+              "waiting"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "version",
+          "pid",
+          "home",
+          "relay",
+          "sessions"
+        ],
+        "additionalProperties": false
+      },
+      "daemon.status.params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "inbox.list.result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "description": "task envelope id, or conversation event id"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "from": {
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9-]{0,31}|p_[a-z2-7]{26})\\/[a-z0-9][a-z0-9._-]{0,63}@[a-z0-9][a-z0-9-]{0,31}$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9-]{0,31}|p_[a-z2-7]{26})(?:\\/[a-z0-9][a-z0-9._-]{0,63})?$"
+                        }
+                      ]
+                    },
+                    "person": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^p_[a-z2-7]{26}$"
+                        }
+                      ]
+                    },
+                    "agent": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+                    },
+                    "device": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{43}$",
+                      "description": "Ed25519 public key of a machine, base64url"
+                    },
+                    "label": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "person"
+                  ],
+                  "additionalProperties": false
+                },
+                "cid": {
+                  "type": "string",
+                  "pattern": "^(?:[ds]_[a-z2-7]{26}|c_[0-7][0-9A-HJKMNP-TV-Z]{25})$"
+                },
+                "eventId": {
+                  "type": "string",
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "message",
+                    "task"
+                  ]
+                },
+                "messageId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "taskId": {
+                  "type": "string",
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+                },
+                "contextId": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "replyTo": {
+                  "type": "string",
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+                },
+                "thread": {
+                  "type": "string",
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+                },
+                "receivedAt": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "stage": {
+                  "type": "string",
+                  "enum": [
+                    "delivered",
+                    "handed_to_agent",
+                    "read"
+                  ]
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "preview": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "withheld": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "wake": {
+                  "type": "boolean",
+                  "description": "sender hint, already filtered by local policy"
+                },
+                "chain": {
+                  "type": "object",
+                  "properties": {
+                    "addresses": {
+                      "minItems": 2,
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(?:[a-z][a-z0-9-]{0,31}|p_[a-z2-7]{26})\\/[a-z0-9][a-z0-9._-]{0,63}@[a-z0-9][a-z0-9-]{0,31}$"
+                      }
+                    },
+                    "depth": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4
+                    },
+                    "maxDepth": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4
+                    },
+                    "scope": {
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._:/-]{0,63}$"
+                      }
+                    },
+                    "exp": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "addresses",
+                    "depth",
+                    "maxDepth",
+                    "exp"
+                  ],
+                  "additionalProperties": false
+                },
+                "consent": {
+                  "type": "string",
+                  "enum": [
+                    "self",
+                    "guarded",
+                    "trusted"
+                  ]
+                },
+                "about": {
+                  "type": "object",
+                  "properties": {
+                    "cid": {
+                      "type": "string",
+                      "pattern": "^(?:[ds]_[a-z2-7]{26}|c_[0-7][0-9A-HJKMNP-TV-Z]{25})$"
+                    },
+                    "thread": {
+                      "type": "string",
+                      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+                    }
+                  },
+                  "required": [
+                    "cid",
+                    "thread"
+                  ],
+                  "additionalProperties": false
+                },
+                "mention": {
+                  "type": "object",
+                  "properties": {
+                    "by": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^p_[a-z2-7]{26}$"
+                        }
+                      ]
+                    },
+                    "agent": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+                    }
+                  },
+                  "required": [
+                    "by",
+                    "agent"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "id",
+                "key",
+                "from",
+                "kind",
+                "messageId",
+                "receivedAt",
+                "stage",
+                "bytes",
+                "preview",
+                "wake"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "inbox.list.params": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "unreadOnly": {
+            "description": "only items not yet \"read\" (stage delivered or handed_to_agent)",
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "device.status.result": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "enum": [
+              "roster",
+              "directory"
+            ]
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "Ed25519 public key of a machine, base64url"
+          },
+          "binding": {
+            "type": "string",
+            "enum": [
+              "none",
+              "bound",
+              "attest-due",
+              "removed",
+              "replace"
+            ]
+          },
+          "person": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+              },
+              {
+                "type": "string",
+                "pattern": "^p_[a-z2-7]{26}$"
+              }
+            ]
+          },
+          "label": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+          },
+          "sth": {
+            "type": "object",
+            "properties": {
+              "size": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "root": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$",
+                "description": "SHA-256 digest, base64url"
+              },
+              "ts": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "size",
+              "root",
+              "ts"
+            ],
+            "additionalProperties": false
+          },
+          "alarm": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "directory",
+                  "restored"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "at": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "kind",
+              "reason",
+              "at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "realm",
+          "binding"
+        ],
+        "additionalProperties": false
+      },
+      "device.status.params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    }
+  }
+}

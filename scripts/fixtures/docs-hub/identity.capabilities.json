@@ -1,0 +1,53 @@
+{
+  "schema": "rebel.capabilities/v1",
+  "capabilities": [
+    {
+      "id": "oidc",
+      "label": "OpenID Connect provider",
+      "summary": "Discovery, authorisation code with PKCE, token and revocation endpoints.",
+      "status": "Active"
+    },
+    {
+      "id": "host-broker",
+      "label": "Cross-client host broker",
+      "summary": "Issues resource tokens for a host and its clients.",
+      "status": "Active"
+    },
+    {
+      "id": "projects",
+      "label": "Projects and rosters",
+      "summary": "Projects, members, change feeds and binding tokens.",
+      "status": "Active"
+    },
+    {
+      "id": "agents",
+      "label": "Agent principals",
+      "summary": "Agent identities bound to an account or an organisation.",
+      "status": "Active"
+    },
+    {
+      "id": "grants",
+      "label": "Standing grants",
+      "summary": "Status and revocation for account and organisation grants.",
+      "status": "Active"
+    },
+    {
+      "id": "audit",
+      "label": "Audit chain",
+      "summary": "Append-only hash-chained audit records.",
+      "status": "Active"
+    },
+    {
+      "id": "feature-probe",
+      "label": "Feature probe",
+      "summary": "Honest capability and limitation probe.",
+      "status": "Active"
+    },
+    {
+      "id": "single-owner-preset",
+      "label": "Single-owner preset",
+      "summary": "Local owner account for a self-hosted deployment.",
+      "status": "Experimental"
+    }
+  ]
+}

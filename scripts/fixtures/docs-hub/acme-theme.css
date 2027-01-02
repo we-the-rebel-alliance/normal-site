@@ -1,0 +1,4 @@
+/* Acme brand token overrides for the docs hub. */
+:root {
+  --brand-radius: 8px;
+}

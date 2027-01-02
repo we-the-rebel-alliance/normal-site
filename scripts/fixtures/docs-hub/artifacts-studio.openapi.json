@@ -1,0 +1,808 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Studio console browser data",
+    "version": "1.0.0",
+    "description": "Same-origin JSON requests made by the default console on a Studio host. The server requires a signed-in Studio user. Agent access accepts the Studio browser session, a direct browser identity or a local owner key. This contract does not add SDK operations. Connector sign-in and consent pages are browser navigation."
+  },
+  "paths": {
+    "/api/change-requests/{id}": {
+      "get": {
+        "operationId": "studioReadChangeRequest",
+        "summary": "Read one change request for personal review.",
+        "description": "On the Studio host, a signed-in editor or the local owner can inspect a proposed change. The response is not cached. Review and merge check access again.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request and the current version of its artifact.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewTarget"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in to Studio."
+          },
+          "404": {
+            "description": "This request is unavailable."
+          }
+        }
+      }
+    },
+    "/api/activity": {
+      "get": {
+        "operationId": "studioListPersonalActivity",
+        "summary": "Read the current person's activity, newest first.",
+        "description": "Accepts a Studio session, direct browser identity or local owner key. Agent keys cannot read this feed. A row includes an artifact title and address only when still visible to this person.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "description": "The previous page's next timestamp.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person's entries and the timestamp for older entries, or null on the last page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "entries",
+                    "next"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "kind",
+                          "at"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "artifactId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "artifactTitle": {
+                            "type": "string"
+                          },
+                          "artifactAddress": {
+                            "type": "string"
+                          },
+                          "actionId": {
+                            "type": "string"
+                          },
+                          "change": {
+                            "type": "string"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "result": {
+                            "type": "string"
+                          },
+                          "viaAgent": {
+                            "type": "boolean"
+                          },
+                          "startedByAgent": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid header, timestamp or page size."
+          },
+          "401": {
+            "description": "Sign in to Studio."
+          },
+          "403": {
+            "description": "Agent access is not a personal sign-in."
+          },
+          "404": {
+            "description": "This host does not serve Studio."
+          }
+        }
+      }
+    },
+    "/api/library": {
+      "get": {
+        "operationId": "studioListLibrary",
+        "summary": "Read the caller's private Personal Library pins.",
+        "description": "Returns only pins whose targets the signed-in caller can still read, in the caller's private order. Hidden or revoked targets are omitted; opt in to a metadata-free recovery list for the caller's own labels.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "group",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional exact local group filter; an empty value selects ungrouped pins."
+          },
+          {
+            "in": "query",
+            "name": "include_recovery",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Include metadata-free entries for pins whose targets are unavailable."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's visible pins and optional recovery entries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryListEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input."
+          },
+          "401": {
+            "description": "Sign in to Studio."
+          },
+          "403": {
+            "description": "Personal Library is unavailable for this account."
+          },
+          "503": {
+            "description": "The library is temporarily unavailable."
+          }
+        }
+      }
+    },
+    "/api/brand/theme": {
+      "get": {
+        "operationId": "studioGetTheme",
+        "summary": "Read the active safe typed theme, contrast report and CSS for this Studio host.",
+        "description": "Any signed-in caller can read the active theme. A host with no stored theme answers 404 not-found.",
+        "responses": {
+          "200": {
+            "description": "The active theme revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeActiveEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in to Studio."
+          },
+          "404": {
+            "description": "No active theme is stored for this host."
+          }
+        }
+      },
+      "put": {
+        "operationId": "studioConfirmTheme",
+        "summary": "Confirm and apply a new theme revision, keeping the previous one for rollback.",
+        "description": "An operator or local owner can apply a theme. Tokens are validated for safety and WCAG 2.1 contrast before anything is written.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tokens"
+                ],
+                "properties": {
+                  "tokens": {
+                    "$ref": "#/components/schemas/ThemeTokens"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The applied theme revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeActiveEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The tokens are unsafe or fail WCAG contrast."
+          },
+          "403": {
+            "description": "An operator or local owner identity is required."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ReviewTarget": {
+        "type": "object",
+        "required": [
+          "ok",
+          "viewer",
+          "request",
+          "currentVersionId",
+          "canReview",
+          "canMerge"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "viewer": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Authenticated person whose review rights are shown."
+          },
+          "currentVersionId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]*$",
+            "description": "Live version identifier, or empty string when the artifact has no live version (no decisions are permitted)."
+          },
+          "canReview": {
+            "type": "boolean"
+          },
+          "canMerge": {
+            "type": "boolean"
+          },
+          "request": {
+            "type": "object",
+            "required": [
+              "id",
+              "artifactId",
+              "baseVersionId",
+              "candidateVersionId",
+              "author",
+              "createdAt",
+              "title",
+              "description",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "artifactId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "baseVersionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "candidateVersionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "upstreamVersionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "author": {
+                "type": "string",
+                "minLength": 1
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 5000
+              },
+              "status": {
+                "enum": [
+                  "open",
+                  "approved",
+                  "rejected",
+                  "withdrawn",
+                  "merged",
+                  "stale"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "LibraryListEnvelope": {
+        "type": "object",
+        "required": [
+          "ok",
+          "count",
+          "pins"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "count": {
+            "type": "integer"
+          },
+          "pins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryPin"
+            }
+          },
+          "recovery_count": {
+            "type": "integer"
+          },
+          "recovery": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryRecoveryPin"
+            }
+          }
+        }
+      },
+      "LibraryRecoveryPin": {
+        "type": "object",
+        "required": [
+          "pin_id",
+          "status"
+        ],
+        "properties": {
+          "pin_id": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "group_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "LibraryPin": {
+        "type": "object",
+        "required": [
+          "id",
+          "target_kind",
+          "target_id",
+          "position",
+          "params"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "target_kind": {
+            "$ref": "#/components/schemas/LibraryTargetKind"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "group_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": "integer"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "pinned_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at_ms": {
+            "type": "integer"
+          },
+          "updated_at_ms": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "stopped": {
+            "type": "boolean"
+          },
+          "url_path": {
+            "type": "string"
+          }
+        }
+      },
+      "LibraryTargetKind": {
+        "type": "string",
+        "enum": [
+          "artifact",
+          "folder"
+        ]
+      },
+      "ThemeActiveEnvelope": {
+        "type": "object",
+        "required": [
+          "ok",
+          "active",
+          "revision",
+          "tokens",
+          "report",
+          "css"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "active": {
+            "$ref": "#/components/schemas/ThemeActive"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/ThemeTokens"
+          },
+          "previousTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThemeTokens"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previousRevision": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rolledBackFrom": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "report": {
+            "$ref": "#/components/schemas/ThemeContrastReport"
+          },
+          "css": {
+            "type": "string"
+          }
+        }
+      },
+      "ThemeContrastReport": {
+        "type": "object",
+        "required": [
+          "mode",
+          "level",
+          "passed",
+          "textOnSurface",
+          "mutedOnSurface",
+          "accentOnSurface",
+          "textRequired",
+          "mutedRequired",
+          "accentRequired",
+          "checks"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "light",
+              "dark",
+              "high-contrast",
+              "system"
+            ]
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "AA",
+              "AAA"
+            ]
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "textOnSurface": {
+            "type": "number"
+          },
+          "mutedOnSurface": {
+            "type": "number"
+          },
+          "accentOnSurface": {
+            "type": "number"
+          },
+          "textRequired": {
+            "type": "number"
+          },
+          "mutedRequired": {
+            "type": "number"
+          },
+          "accentRequired": {
+            "type": "number"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "foreground",
+                "background",
+                "ratio",
+                "required",
+                "passed"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "foreground": {
+                  "type": "string"
+                },
+                "background": {
+                  "type": "string"
+                },
+                "ratio": {
+                  "type": "number"
+                },
+                "required": {
+                  "type": "number"
+                },
+                "passed": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ThemeTokens": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "brandName",
+          "accentHex",
+          "accentHoverHex",
+          "surfaceHex",
+          "surfaceAltHex",
+          "textHex",
+          "textMutedHex",
+          "borderHex",
+          "radiusPx",
+          "fontSansStack",
+          "fontMonoStack"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "light",
+              "dark",
+              "high-contrast",
+              "system"
+            ]
+          },
+          "brandName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "accentHex": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "accentHoverHex": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "surfaceHex": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "surfaceAltHex": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "textHex": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "textMutedHex": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "borderHex": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "radiusPx": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 24
+          },
+          "fontSansStack": {
+            "type": "string",
+            "enum": [
+              "system-sans",
+              "system-serif",
+              "system-mono",
+              "humanist-sans",
+              "geometric-sans",
+              "editorial-serif",
+              "classic-serif"
+            ]
+          },
+          "fontMonoStack": {
+            "type": "string",
+            "enum": [
+              "system-sans",
+              "system-serif",
+              "system-mono",
+              "humanist-sans",
+              "geometric-sans",
+              "editorial-serif",
+              "classic-serif"
+            ]
+          }
+        }
+      },
+      "ThemeActive": {
+        "type": "object",
+        "required": [
+          "hostKey",
+          "revision",
+          "tokens",
+          "previousTokens",
+          "previousRevision",
+          "rolledBackFrom",
+          "updatedAt",
+          "updatedBy",
+          "css",
+          "contrast"
+        ],
+        "properties": {
+          "hostKey": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/ThemeTokens"
+          },
+          "previousTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThemeTokens"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previousRevision": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rolledBackFrom": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "updatedBy": {
+            "type": "string"
+          },
+          "css": {
+            "type": "string"
+          },
+          "contrast": {
+            "$ref": "#/components/schemas/ThemeContrastReport"
+          }
+        }
+      }
+    }
+  }
+}
