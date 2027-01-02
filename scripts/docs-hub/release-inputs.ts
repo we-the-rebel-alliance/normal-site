@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { buildDocsHub, type DocsHubBuildResult } from "../docs-hub.ts";
+import { parseFacesReport } from "./five-faces.ts";
 import { extractOperations } from "./openapi.ts";
 import {
   assertNoPrivateMarkers,
@@ -27,6 +28,7 @@ import {
   type ProductKind,
   type Visibility,
 } from "./profile.ts";
+import { parseReleaseAvailabilityValue, type ReleaseAvailability } from "./status-axes.ts";
 
 export type ReleaseInputsAudience = "public-builder" | "private-engineering";
 export type ReleaseInputKind = "service" | "plugin";
@@ -44,6 +46,7 @@ export interface ReleaseMetadata {
   readonly approved: true;
   readonly approval: string;
   readonly source?: "local";
+  readonly availability?: ReleaseAvailability;
 }
 
 export interface ReleaseSpecInput extends ReleaseFileReference {
@@ -79,6 +82,9 @@ interface ReleaseInputCommon {
   readonly release: ReleaseMetadata;
   readonly checksums?: Required<ReleaseFileReference>;
   readonly listenerPolicy?: unknown;
+  readonly faces?: ReleaseFileReference;
+  readonly evidence?: ReleaseFileReference;
+  readonly runtimeProbe?: ReleaseFileReference;
 }
 
 export interface ReleaseServiceInput extends ReleaseInputCommon {
@@ -289,7 +295,7 @@ function parseConformanceReference(ref: unknown, context: string): ConformancePr
 
 function validateRelease(value: unknown, inputTag: string, context: string): ReleaseMetadata {
   need(isRecord(value), `${context}: missing release metadata`);
-  onlyKeys(value, ["repository", "tag", "version", "commit", "approved", "approval", "source"], `${context}.release`);
+  onlyKeys(value, ["repository", "tag", "version", "commit", "approved", "approval", "source", "availability"], `${context}.release`);
   const repository = needString(value.repository, `${context}.release.repository`);
   need(!/\s/u.test(repository), `${context}.release.repository must not contain whitespace`);
   const tag = needString(value.tag, `${context}.release.tag`);
@@ -300,6 +306,10 @@ function validateRelease(value: unknown, inputTag: string, context: string): Rel
   need(value.approved === true, `${context}: release is not explicitly approved`);
   const approval = needString(value.approval, `${context}.release.approval`);
   need(value.source === undefined || value.source === "local", `${context}: release source must be local`);
+  const availability =
+    value.availability === undefined
+      ? undefined
+      : parseReleaseAvailabilityValue(value.availability, `${context}.release.availability`);
   return {
     repository,
     tag,
@@ -308,6 +318,7 @@ function validateRelease(value: unknown, inputTag: string, context: string): Rel
     approved: true,
     approval,
     ...(value.source !== undefined ? { source: "local" as const } : {}),
+    ...(availability !== undefined ? { availability } : {}),
   };
 }
 
@@ -642,7 +653,10 @@ function parseManifest(raw: unknown, context: string): ReleaseInputsManifest {
   need(isRecord(raw), `${context}: manifest must be an object`);
   onlyKeys(raw, ["schema", "audience", "brand", "approval", "themeCss", "inputs"], context);
   need(raw.schema === "rebel.docs-release-inputs/v1", `${context}: schema must be rebel.docs-release-inputs/v1`);
-  need(raw.audience === "public-builder" || raw.audience === "private-engineering", `${context}: invalid audience`);
+  need(
+    raw.audience === "public-builder" || raw.audience === "private-engineering",
+    `${context}: invalid audience (customer profiles use the isolated customer profile schema)`,
+  );
   need(isRecord(raw.brand), `${context}: missing brand`);
   need(isRecord(raw.approval), `${context}: missing approval`);
   onlyKeys(raw.approval, ["approved", "reference"], `${context}.approval`);
@@ -703,6 +717,9 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
         "release",
         "checksums",
         "listenerPolicy",
+        "faces",
+        "evidence",
+        "runtimeProbe",
         ...(kind === "service"
           ? ["specs", "featureMatrix", "capabilities", "conformance", "cookbooks"]
           : ["packageManifest", "conformance"]),
@@ -714,10 +731,7 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
     need(rawInput.visibility === "public" || rawInput.visibility === "private", `${id}: invalid visibility`);
     const visibility = rawInput.visibility;
     visibilityValues.add(visibility);
-    need(
-      visibilityValues.size === 1,
-      `${id}: refusing to mix public and private release inputs in one profile`,
-    );
+    const publicSafe = audience === "public-builder" || visibility === "public";
     const summary = needString(rawInput.summary, `${id}.summary`);
     const release = validateRelease(rawInput.release, tag, id);
 
@@ -730,13 +744,58 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
     }
     const checksums = checksumBox ? { entries: checksumBox.entries, label: `${id}.checksums` } : undefined;
 
-    const readInputFile = (ref: unknown, role: string, fileContext: string): VerifiedFile => {
+    const readInputFile = (
+      ref: unknown,
+      role: string,
+      fileContext: string,
+      extraKeys: readonly string[] = [],
+    ): VerifiedFile => {
       need(isRecord(ref), `${fileContext} must be an object`);
+      onlyKeys(ref, ["file", "sha256", ...extraKeys], fileContext);
       const fileRef = {
         file: ref.file,
         ...(ref.sha256 !== undefined ? { sha256: ref.sha256 } : {}),
       };
       return readVerified(rootDir, fileRef, checksums, claimedPaths, id, role, fileContext);
+    };
+
+    const attachSharedInputs = (product: Record<string, unknown>): void => {
+      if (release.availability !== undefined) {
+        product.release = {
+          availability: release.availability,
+          tag: release.tag,
+          version: release.version,
+        };
+      }
+      if (rawInput.faces !== undefined) {
+        const facesRef = rawInput.faces;
+        const verified = readInputFile(facesRef, "faces", `${id}.faces`);
+        const value = parseJsonStrict(verified.text, (facesRef as Record<string, unknown>).file as string);
+        if (publicSafe) assertPublicSafe(value, `${id}.faces`);
+        parseFacesReport(value, `${id}.faces`);
+        const staged = stageName(id, "faces.json");
+        addStaged(files, staged, verified.bytes, `${id}.faces`);
+        stagedSources.push(updateSource(verified.source, staged));
+        product.faces = { file: staged };
+      }
+      for (const key of ["evidence", "runtimeProbe"] as const) {
+        if (rawInput[key] === undefined) continue;
+        need(
+          visibility === "private",
+          `${id}.${key}: ${key} is private-only and cannot be attached to a public product`,
+        );
+        need(
+          audience === "private-engineering",
+          `${id}.${key}: ${key} is available only in private-engineering builds`,
+        );
+        const ref = rawInput[key];
+        const verified = readInputFile(ref, key, `${id}.${key}`);
+        parseJsonStrict(verified.text, (ref as Record<string, unknown>).file as string);
+        const staged = stageName(id, key === "evidence" ? "evidence.json" : "runtime-probe.json");
+        addStaged(files, staged, verified.bytes, `${id}.${key}`);
+        stagedSources.push(updateSource(verified.source, staged));
+        product[key] = { file: staged };
+      }
     };
 
     if (kind === "service") {
@@ -753,7 +812,13 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
         need(!seenSpecIds.has(specId), `${id}: duplicate surface id ${specId}`);
         seenSpecIds.add(specId);
         const specLabel = needString(rawSpec.label, `${id}.specs[${specIndex}].label`);
-        const verified = readInputFile(rawSpec, `spec:${specId}`, `${id}.specs[${specIndex}]`);
+        const verified = readInputFile(rawSpec, `spec:${specId}`, `${id}.specs[${specIndex}]`, [
+          "id",
+          "label",
+          "runtimePath",
+          "listener",
+          "contractMajor",
+        ]);
         const document = parseJsonStrict(verified.text, rawSpec.file as string);
         need(isRecord(document), `${id}.specs[${specIndex}]: OpenAPI document must be an object`);
         need(typeof document.openapi === "string" && /^3\.1(?:\.|$)/u.test(document.openapi), `${id}.specs[${specIndex}]: expected OpenAPI 3.1`);
@@ -765,7 +830,7 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
             `${id}.specs[${specIndex}]: document x-surface does not match surface id ${specId}`,
           );
         }
-        if (audience === "public-builder") assertPublicSafe(document, `${id}.specs[${specIndex}]`, { openApiSchemaObjects: true });
+        if (publicSafe) assertPublicSafe(document, `${id}.specs[${specIndex}]`, { openApiSchemaObjects: true });
         const runtimePath = rawSpec.runtimePath;
         const specDocument = {
           id: specId,
@@ -813,7 +878,7 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
       if (rawInput.featureMatrix !== undefined) {
         const verified = readInputFile(rawInput.featureMatrix, "featureMatrix", `${id}.featureMatrix`);
         const value = parseJsonStrict(verified.text, (rawInput.featureMatrix as Record<string, unknown>).file as string);
-        if (audience === "public-builder") assertPublicSafe(value, `${id}.featureMatrix`);
+        if (publicSafe) assertPublicSafe(value, `${id}.featureMatrix`);
         const staged = stageName(id, "feature-matrix.json");
         addStaged(files, staged, verified.bytes, `${id}.featureMatrix`);
         stagedSources.push(updateSource(verified.source, staged));
@@ -822,7 +887,7 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
       if (rawInput.capabilities !== undefined) {
         const verified = readInputFile(rawInput.capabilities, "capabilities", `${id}.capabilities`);
         const value = parseJsonStrict(verified.text, (rawInput.capabilities as Record<string, unknown>).file as string);
-        if (audience === "public-builder") assertPublicSafe(value, `${id}.capabilities`);
+        if (publicSafe) assertPublicSafe(value, `${id}.capabilities`);
         const staged = stageName(id, "capabilities.json");
         addStaged(files, staged, verified.bytes, `${id}.capabilities`);
         stagedSources.push(updateSource(verified.source, staged));
@@ -830,11 +895,11 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
       }
       if (rawInput.conformance !== undefined) {
         const conformanceProjection = parseConformanceReference(rawInput.conformance, `${id}.conformance`);
-        const verified = readInputFile(rawInput.conformance, "conformance", `${id}.conformance`);
+        const verified = readInputFile(rawInput.conformance, "conformance", `${id}.conformance`, ["projection"]);
         const value = parseJsonStrict(verified.text, (rawInput.conformance as Record<string, unknown>).file as string);
-        assertNoPrivateMarkers(value, `${id}.conformance`);
+        if (publicSafe) assertNoPrivateMarkers(value, `${id}.conformance`);
         const normalized = normalizeConformance(value, `${id}.conformance`, conformanceProjection);
-        if (audience === "public-builder") assertPublicSafe(normalized, `${id}.conformance`);
+        if (publicSafe) assertPublicSafe(normalized, `${id}.conformance`);
         const staged = stageName(id, "conformance.json");
         addStaged(files, staged, `${JSON.stringify(normalized, null, 2)}\n`, `${id}.conformance`);
         stagedSources.push(updateSource(verified.source, staged));
@@ -848,8 +913,11 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
           onlyKeys(rawCookbook, ["title", "summary", "file", "sha256"], `${id}.cookbooks[${cookbookIndex}]`);
           const title = needString(rawCookbook.title, `${id}.cookbooks[${cookbookIndex}].title`);
           const cookbookSummary = needString(rawCookbook.summary, `${id}.cookbooks[${cookbookIndex}].summary`);
-          const verified = readInputFile(rawCookbook, `cookbook:${cookbookIndex}`, `${id}.cookbooks[${cookbookIndex}]`);
-          if (audience === "public-builder") assertPublicSafe(verified.text, `${id}.cookbooks[${cookbookIndex}]`);
+          const verified = readInputFile(rawCookbook, `cookbook:${cookbookIndex}`, `${id}.cookbooks[${cookbookIndex}]`, [
+            "title",
+            "summary",
+          ]);
+          if (publicSafe) assertPublicSafe(verified.text, `${id}.cookbooks[${cookbookIndex}]`);
           const staged = stageName(id, "cookbooks", `/${cookbookIndex}.md`);
           addStaged(files, staged, verified.bytes, `${id}.cookbooks[${cookbookIndex}]`);
           stagedSources.push(updateSource(verified.source, staged));
@@ -857,6 +925,7 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
         }
         product.cookbooks = cookbooks;
       }
+      attachSharedInputs(product);
       products.push(product);
     } else {
       need(rawInput.specs === undefined, `${id}: plugin inputs do not declare HTTP surfaces`);
@@ -868,7 +937,7 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
       const packageFile = packageRef.file as string;
       const pkg = parseJsonStrict(packageVerified.text, packageFile);
       need(isRecord(pkg), `${id}: plugin package manifest must be an object`);
-      assertNoPrivateMarkers(pkg, `${id}.packageManifest`, { packageActionSchemas: true });
+      if (publicSafe) assertNoPrivateMarkers(pkg, `${id}.packageManifest`, { packageActionSchemas: true });
       const packageName = needString(pkg.name, `${id}.packageManifest.name`);
       const packageVersion = needString(pkg.version, `${id}.packageManifest.version`);
       need(
@@ -886,7 +955,7 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
           status: entry.status,
         })),
       };
-      if (audience === "public-builder") assertPublicSafe(capabilitiesValue, `${id}.capabilities`);
+      if (publicSafe) assertPublicSafe(capabilitiesValue, `${id}.capabilities`);
       const stagedPackage = stageName(id, "package.json");
       addStaged(files, stagedPackage, packageVerified.bytes, `${id}.packageManifest`);
       stagedSources.push(updateSource(packageVerified.source, stagedPackage));
@@ -894,16 +963,16 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
       addStaged(files, stagedCapabilities, `${JSON.stringify(capabilitiesValue, null, 2)}\n`, `${id}.capabilities`);
 
       const conformanceProjection = parseConformanceReference(conformanceRef, `${id}.conformance`);
-      const conformanceVerified = readInputFile(conformanceRef, "conformance", `${id}.conformance`);
+      const conformanceVerified = readInputFile(conformanceRef, "conformance", `${id}.conformance`, ["projection"]);
       const conformanceRaw = parseJsonStrict(conformanceVerified.text, conformanceRef.file as string);
-      assertNoPrivateMarkers(conformanceRaw, `${id}.conformance`);
+      if (publicSafe) assertNoPrivateMarkers(conformanceRaw, `${id}.conformance`);
       const normalizedConformance = normalizeConformance(conformanceRaw, `${id}.conformance`, conformanceProjection);
-      if (audience === "public-builder") assertPublicSafe(normalizedConformance, `${id}.conformance`);
+      if (publicSafe) assertPublicSafe(normalizedConformance, `${id}.conformance`);
       const stagedConformance = stageName(id, "conformance.json");
       addStaged(files, stagedConformance, `${JSON.stringify(normalizedConformance, null, 2)}\n`, `${id}.conformance`);
       stagedSources.push(updateSource(conformanceVerified.source, stagedConformance));
 
-      products.push({
+      const pluginProduct: Record<string, unknown> = {
         id,
         name,
         kind: "plugin" as ProductKind,
@@ -914,19 +983,20 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
         ...(rawInput.listenerPolicy !== undefined ? { listenerPolicy: rawInput.listenerPolicy } : {}),
         capabilities: { file: stagedCapabilities },
         conformance: { file: stagedConformance },
-      });
+      };
+      attachSharedInputs(pluginProduct);
+      products.push(pluginProduct);
     }
   }
 
-  need(
-    visibilityValues.size === 1,
-    "Refusing to mix public and private release inputs in one profile",
-  );
-  const selectedVisibility = [...visibilityValues][0];
   if (audience === "public-builder") {
-    need(selectedVisibility === "public", "public-builder profiles require public release inputs only");
-  } else {
-    need(selectedVisibility === "private", "private-engineering profiles require private release inputs only");
+    if (visibilityValues.has("private") && visibilityValues.has("public")) {
+      throw new Error("Refusing to mix public and private release inputs in one public-builder profile");
+    }
+    need(
+      !visibilityValues.has("private") && visibilityValues.has("public"),
+      "public-builder profiles require public release inputs only",
+    );
   }
 
   const rawProfile = {
@@ -954,7 +1024,11 @@ export function loadReleaseInputs(manifestPath: string): PreparedReleaseInputs {
 }
 
 /** Verify all inputs and write a fresh profile input directory accepted by the existing generator. */
-export function materializeReleaseInputs(manifestPath: string, outDir: string): MaterializedReleaseInputs {
+export function materializeReleaseInputs(
+  manifestPath: string,
+  outDir: string,
+  trustInput?: unknown,
+): MaterializedReleaseInputs {
   const prepared = loadReleaseInputs(manifestPath);
   const destination = path.resolve(outDir);
   if (existsSync(destination)) {
@@ -975,7 +1049,7 @@ export function materializeReleaseInputs(manifestPath: string, outDir: string): 
       writeFileSync(full, allFiles.get(name)!);
     }
     // Validate with the existing loader before exposing the staged directory.
-    loadSite(prepared.profile, temp);
+    loadSite(prepared.profile, temp, trustInput);
     if (existsSync(destination)) rmSync(destination, { recursive: true, force: true });
     renameSync(temp, destination);
     return {
@@ -996,21 +1070,26 @@ export function buildReleaseDocsHub(
   manifestPath: string,
   stageDir: string,
   siteDir: string,
+  trustInput?: unknown,
 ): MaterializedReleaseInputs & { readonly site: DocsHubBuildResult } {
-  const materialized = materializeReleaseInputs(manifestPath, stageDir);
-  const site = buildDocsHub(materialized.profile, materialized.inputDir, siteDir);
+  const materialized = materializeReleaseInputs(manifestPath, stageDir, trustInput);
+  const site = buildDocsHub(materialized.profile, materialized.inputDir, siteDir, trustInput);
   return { ...materialized, site };
 }
 
 if (import.meta.main) {
-  const [manifestPath, stageDir, siteDir] = Bun.argv.slice(2);
+  const [manifestPath, stageDir, siteDir, trustPath] = Bun.argv.slice(2);
   if (!manifestPath || !stageDir) {
-    console.error("Expected manifest.json, fresh stage directory and optional fresh site directory");
+    console.error("Expected manifest.json, fresh stage directory, optional fresh site directory and optional operator trust file");
+    process.exit(1);
+  }
+  if (trustPath !== undefined && siteDir === undefined) {
+    console.error("An operator trust file requires a fresh site directory");
     process.exit(1);
   }
   try {
     if (siteDir) {
-      const result = buildReleaseDocsHub(manifestPath, stageDir, siteDir);
+      const result = buildReleaseDocsHub(manifestPath, stageDir, siteDir, trustPath);
       console.log(`built verified release docs hub into ${result.site.outDir} (${result.site.files.length} files)`);
     } else {
       const result = materializeReleaseInputs(manifestPath, stageDir);

@@ -48,7 +48,8 @@ The manifest is strict JSON using schema `rebel.docs-release-inputs/v1`. Duplica
         "commit": "40 hexadecimal characters",
         "approved": true,
         "approval": "review-notes-17",
-        "source": "local"
+        "source": "local",
+        "availability": "Released"
       },
       "checksums": {
         "file": "SHA256SUMS",
@@ -65,6 +66,7 @@ The manifest is strict JSON using schema `rebel.docs-release-inputs/v1`. Duplica
       "featureMatrix": { "file": "features.json" },
       "capabilities": { "file": "capabilities.json" },
       "conformance": { "file": "conformance.json" },
+      "faces": { "file": "faces.json" },
       "cookbooks": [
         {
           "title": "Check the service",
@@ -86,7 +88,7 @@ Approval is explicit at two levels:
 - the manifest has `approval.approved: true` and a non-empty `approval.reference`;
 - every input has `release.approved: true` and a non-empty `release.approval`.
 
-Every input also has local release metadata: `repository`, `tag`, `version`, `commit` (40 hexadecimal characters), and optional `source` set to `local` when present. The input `tag` must match `release.tag`. For a plugin input, the package manifest `version` must match `release.version`.
+Every input also has local release metadata: `repository`, `tag`, `version`, `commit` (40 hexadecimal characters), and optional `source` set to `local` when present. The input `tag` must match `release.tag`. For a plugin input, the package manifest `version` must match `release.version`. An operator may declare release availability with `release.availability` (`Released`, `Limited`, `Conditional` or `Unknown`, case-insensitive). It is passed through as the product `release` object with the approved tag and version; when it is omitted, no product release availability is invented and feature rows stay `Unknown` unless they declare their own. Invalid availability is refused.
 
 All source paths are relative to the manifest directory. Absolute paths, URLs and schemes, control characters, paths that escape the manifest directory, symbolic links and non-regular files are refused. A source file may be declared only once across the manifest, so two surfaces or inputs cannot silently share a file.
 
@@ -102,6 +104,17 @@ Each service input declares one or more `specs`. Each entry is one surface:
 - optional `runtimePath`, `listener` and `contractMajor` pass through to the existing profile.
 
 The adapter refuses duplicate surface ids, reused specification files, non-3.1 documents, external references, duplicate canonical operations and a document whose `x-surface` extension disagrees with its surface id. Each surface remains a separate `specs[]` entry in the generated profile, so the existing generator keeps distinct operation keys, listeners and pages per surface. Plugin inputs do not declare HTTP surfaces and are refused if they include `specs`.
+
+## Faces, evidence and runtime probes
+
+Both service and plugin inputs may declare an optional verified `faces` reference. The JSON is parsed and validated as a `rebel.faces/v1` map before it is staged as `<id>/faces.json`; invalid dispositions, duplicate faces and unknown fields fail closed.
+
+`evidence` and `runtimeProbe` are optional verified digest references for services and plugins, but they are **private-only**:
+
+- the input must have `visibility: "private"`, and the manifest audience must be `private-engineering`; declaring either field on a public input or in a `public-builder` manifest is refused as a private reference before the file is read;
+- both references use the same local path, `sha256` or input `checksums` verification rules as other JSON resources and are staged byte-for-byte as `<id>/evidence.json` and `<id>/runtime-probe.json`;
+- a verified digest is integrity only. The manifest approval and producer JSON never make proof verified or runtime grounded. Only the existing `rebel.evidence-trust/v1` operator trust input passed separately to the builder can bind the exact staged file path, SHA-256 digest, product, edition, subject/feature or service; without it the private site keeps proof `unverified` and runtime `Unknown`;
+- `loadSite` and the generator ignore `evidence` and `runtimeProbe` for public-builder and customer audiences, and the adapter never stages those files for a public input.
 
 ## Plugin package manifests and conformance
 
@@ -132,17 +145,20 @@ Released plugin conformance reports often include freeform source notes, paths a
 
 The projection requires `mode: "public-check-statuses"`, `approved: true` and a non-empty `approval` reference. Missing, false or malformed approval and unknown fields are refused. When approved, the projection preserves each warning finding and each unproven item as an individual `unproven` check row, preserves raw check statuses, and records the unresolved item and warning finding counts in the summary. It replaces every check note with fixed safe text and omits all freeform messages, paths, reasons, fixes, commands and descriptions. Unsafe check names are replaced with positional labels. Without projection approval, the original normalisation and public-safety rejection of unsafe freeform notes remain unchanged.
 
-Conformance inputs are scanned for private markers before normalisation or projection. A raw `visibility` or `x-visibility` marker that is not exactly `public`, an `x-internal: true` marker, a witness key or an inline non-public visibility marker is refused even when the projected output would omit the field.
+Public inputs are scanned for private markers before conformance normalisation or projection, and plugin package manifests are scanned before capability normalisation. For a `public-builder` input, and for an input with `visibility: "public"` in a mixed `private-engineering` manifest, a raw `visibility` or `x-visibility` marker that is not exactly `public`, an `x-internal: true` marker, a witness key or an inline non-public visibility marker is refused even when the projected output would omit the field. A private input in a `private-engineering` manifest may contain those raw private markers; normalisation still emits only its allowlisted public capability and conformance fields, and the staged site remains private-engineering only.
 
-## Audience isolation
+## Audience isolation and visibility
 
-Public and private release sources are never mixed in one profile:
+Audience and product visibility are enforced separately, and public and private materials are never mixed in a public profile:
 
-- `public-builder` requires every input to have `visibility: public`;
-- `private-engineering` requires every input to have `visibility: private`;
-- a manifest that combines both visibilities is refused before any output is written.
+- `public-builder` requires every input to have `visibility: public`; a manifest that combines both visibilities is refused before any output is written;
+- `private-engineering` accepts public inputs, private inputs, or a mixture of both. Each product keeps its declared `visibility` in the staged profile;
+- every input with `visibility: public`, even inside a `private-engineering` profile, still receives the public-safety scan and cannot declare private-only `evidence` or `runtimeProbe` references. Its content therefore stays safe if the same public product is selected by a public-builder profile;
+- private inputs may carry the private-only evidence and runtime probe references plus private source paths, witnesses and gates; those remain confined to `private-engineering` builds.
 
-`public-builder` also applies the existing public-safety scan to every staged document, feature matrix, capability list, conformance file, cookbook and profile. Private markers, source paths, witnesses and verification gates remain confined to `private-engineering`. In a genuine OpenAPI 3.1 document, a property named `visibility` inside a Schema Object `properties` map may hold an object Schema Object, such as a conversation visibility enum; the subtree is still scanned normally. Everywhere else `visibility` and `x-visibility` must be the exact string `public`, `x-internal: true` is refused, and malformed `visibility` property values fail closed.
+The existing public-safety scan applies to every staged document, feature matrix, capability list, conformance file, faces map, cookbook and profile of a public input. In a genuine OpenAPI 3.1 document, a property named `visibility` inside a Schema Object `properties` map may hold an object Schema Object, such as a conversation visibility enum; the subtree is still scanned normally. Everywhere else `visibility` and `x-visibility` must be the exact string `public`, `x-internal: true` is refused, and malformed `visibility` property values fail closed.
+
+The `customer` audience remains a separate, isolated profile and is deliberately not accepted by this adapter. A customer profile uses its own `rebel.customer-input/v1` shape with its own explicit customer approval, edition match and content allowlist, reads no release metadata, OpenAPI documents, feature matrices, conformance, evidence, probes, faces or cookbooks, and must not carry internal release references or private material. Extending this release-input manifest to produce customer profiles would bypass that isolated approval boundary, so a manifest with `audience: "customer"` is refused. Build customer profiles only with the existing isolated customer profile schema.
 
 ## Commands and API
 
@@ -152,9 +168,12 @@ bun run scripts/docs-hub/release-inputs.ts MANIFEST.json STAGE_DIR
 
 # Stage inputs and build the site with the existing generator.
 bun run scripts/docs-hub/release-inputs.ts MANIFEST.json STAGE_DIR SITE_DIR
+
+# Build a private-engineering site with an external operator trust input.
+bun run scripts/docs-hub/release-inputs.ts MANIFEST.json STAGE_DIR SITE_DIR TRUST.json
 ```
 
-The module exports `loadReleaseInputs`, `materializeReleaseInputs` and `buildReleaseDocsHub`. All accept local manifest paths only. `materializeReleaseInputs` and `buildReleaseDocsHub` require a fresh destination and leave no output behind when validation fails.
+The module exports `loadReleaseInputs`, `materializeReleaseInputs` and `buildReleaseDocsHub`. All accept local manifest paths only. `materializeReleaseInputs(manifestPath, outDir, trustInput?)` and `buildReleaseDocsHub(manifestPath, stageDir, siteDir, trustInput?)` accept an optional independent operator trust input after their existing arguments, matching `loadSite` and `buildDocsHub`; the existing three-argument and two-argument calls keep working. `trustInput` is read only for `private-engineering` profiles and is never read from the manifest, a release input or producer JSON. For private-engineering profiles it is validated during materialisation as well as during the build, so an invalid or missing trust file fails before a stage or site is exposed. `materializeReleaseInputs` and `buildReleaseDocsHub` require a fresh destination and leave no output behind when validation fails. The CLI accepts the trust path only with a site directory.
 
 ## Tests and limits
 
@@ -164,6 +183,6 @@ Run the offline tests with:
 bun test scripts/docs-hub/release-inputs.test.ts
 ```
 
-The tests create synthetic service and plugin workspaces, verify successful staging and rendering through the existing generator, and cover missing approval, checksum mismatches, malformed checksum files, path traversal, remote paths, symbolic links, duplicate keys, public and private mixing, surface conflicts, public leaks, plugin manifest and conformance failures, unproven display, raw private marker rejection, approved conformance projection negatives and non-zero CLI exits.
+The tests create synthetic service and plugin workspaces, verify successful staging and rendering through the existing generator, and cover missing approval, checksum mismatches, malformed checksum files, path traversal, remote paths, symbolic links, duplicate keys, public-builder mixing refusal, private-engineering mixed visibility with per-product visibility and public-safety checks, surface conflicts, public leaks, plugin manifest and conformance failures, unproven display, optional faces for services and plugins, operator release availability, private-only evidence and runtime probe staging, external trust verification versus unverified producer claims, tampered trust digests, public private-only reference refusal, raw private markers accepted only for private visibility and refused for public inputs, customer audience refusal, approved conformance projection negatives and non-zero CLI exits.
 
-This adapter accepts local JSON OpenAPI 3.1 documents and JSON metadata only. It does not unpack archives, convert YAML specifications, verify signatures or certificates, query live deployments, or publish releases. The approved manifest and its SHA-256 digests are the trust anchor for the selected local files.
+This adapter accepts local JSON OpenAPI 3.1 documents and JSON metadata only. It does not unpack archives, convert YAML specifications, verify signatures or certificates, query live deployments, or publish releases. The approved manifest and its SHA-256 digests are the integrity anchor for the selected local files; they do not independently verify evidence or live runtime claims. Operator trust for those axes must come from the separate `trustInput` argument. Customer profiles remain outside this adapter and use the existing isolated customer profile schema.

@@ -324,6 +324,110 @@ function expectFailure(pattern: RegExp, run: () => void): void {
   expect(() => run()).toThrow(pattern);
 }
 
+function addWorkspaceFiles(workspace: Workspace, updates: Record<string, string>): ReleaseInputsManifest {
+  for (const name of Object.keys(updates)) {
+    if (!workspace.checksumFiles.includes(name)) workspace.checksumFiles.push(name);
+  }
+  return refreshChecksums(workspace, updates);
+}
+
+function privateEvidenceFixture(tag: string): { readonly evidence: string; readonly runtimeProbe: string; readonly features: (file: string) => string } {
+  const evidence = `${JSON.stringify(
+    {
+      schema: "rebel.evidence/v1",
+      records: [
+        {
+          feature: "NTS-F-001",
+          summary: {
+            schema: "bloodproof.evidence-summary/v1",
+            subject: "notes",
+            as_of_seq: 7,
+            tip_hash: "a".repeat(64),
+            commit_sha: "b".repeat(40),
+            tree_oid: "c".repeat(40),
+            catalog_sha256: "d".repeat(64),
+            lock1_status: "ready",
+            acceptance_verdict: "accepted",
+            tier: 2,
+            anchors_passed: 12,
+            anchors_applicable: 12,
+          },
+        },
+      ],
+    },
+    null,
+    2,
+  )}\n`;
+  const runtimeProbe = `${JSON.stringify(
+    {
+      schema: "rebel.runtime-probe/v1",
+      service: "notes",
+      endpoint: { method: "GET", path: "/v1/health", auth: "none" },
+      observed_at: "2027-01-02T12:00:00Z",
+      source: "staging deployment capability probe",
+      capabilities: [{ id: "health", state: "available" }],
+    },
+    null,
+    2,
+  )}\n`;
+  const features = (file: string) =>
+    `${JSON.stringify(
+      {
+        schema: "rebel.feature-matrix/v1",
+        domains: [{ id: "ops", title: "Operations" }],
+        features: [
+          {
+            id: "NTS-F-001",
+            title: "Health probe",
+            domain: "ops",
+            status: "Active",
+            modes: ["All"],
+            capabilities: ["health"],
+            openapi_ops: ["notes:http:1:GET:/v1/health"],
+            notes: `Reads ${file}.`,
+          },
+        ],
+      },
+      null,
+      2,
+    )}\n`;
+  return { evidence, runtimeProbe, features };
+}
+
+function addOtherService(dir: string, id: string, visibility: "public" | "private"): Record<string, unknown> {
+  const document = openapiDocument(`${id} API`, "http", {
+    "/v1/check": {
+      get: {
+        operationId: "getCheck",
+        summary: "Check",
+        responses: { "200": { description: "ok" } },
+      },
+    },
+  });
+  writeSource(dir, `${id}.openapi.json`, document);
+  const sums = `${sha256(document)}  ${id}.openapi.json\n`;
+  const sumsName = `${id}.SHA256SUMS`;
+  writeSource(dir, sumsName, sums);
+  return {
+    id,
+    name: `${id} service`,
+    kind: "service",
+    tag: "v1.0.0",
+    visibility,
+    summary: `${id} service for mixed release tests.`,
+    release: {
+      repository: `sample/${id}`,
+      tag: "v1.0.0",
+      version: "1.0.0",
+      commit: "c".repeat(40),
+      approved: true,
+      approval: `review-${id}-3`,
+    },
+    checksums: { file: sumsName, sha256: sha256(sums) },
+    specs: [{ id: "http", label: `${id} API`, file: `${id}.openapi.json` }],
+  };
+}
+
 describe("offline release input adapter", () => {
   test("materialises an approved service release and renders it through the existing generator", () => {
     const workspace = buildServiceWorkspace();
@@ -978,23 +1082,8 @@ describe("offline release input adapter", () => {
     expectFailure(/duplicate key/iu, () => loadReleaseInputs(duplicatePath));
 
     const mixed = structuredClone(workspace.manifest) as any;
-    mixed.inputs.push({
-      id: "other",
-      name: "Other",
-      kind: "service",
-      tag: "v1.0.0",
-      visibility: "private",
-      summary: "Other service.",
-      release: {
-        repository: "sample/other",
-        tag: "v1.0.0",
-        version: "1.0.0",
-        commit: "c".repeat(40),
-        approved: true,
-        approval: "review-other-3",
-      },
-    });
-    expectFailure(/refusing to mix public and private/iu, () =>
+    mixed.inputs.push(addOtherService(workspace.dir, "other", "private"));
+    expectFailure(/refusing to mix public and private|public-builder profiles require public/iu, () =>
       materializeReleaseInputs(writeManifest(workspace.dir, mixed), path.join(tempDir(), "stage")),
     );
 
@@ -1007,8 +1096,17 @@ describe("offline release input adapter", () => {
     const privateWithPublic = structuredClone(workspace.manifest) as any;
     privateWithPublic.audience = "private-engineering";
     privateWithPublic.inputs[0].visibility = "public";
-    expectFailure(/private-engineering profiles require private/iu, () =>
-      materializeReleaseInputs(writeManifest(workspace.dir, privateWithPublic), path.join(tempDir(), "stage")),
+    const privateWithPublicResult = materializeReleaseInputs(
+      writeManifest(workspace.dir, privateWithPublic),
+      path.join(tempDir("release-inputs-private-only-public-"), "stage"),
+    );
+    expect(privateWithPublicResult.profile.audience).toBe("private-engineering");
+    expect(privateWithPublicResult.profile.products[0].visibility).toBe("public");
+
+    const customerAudience = structuredClone(workspace.manifest) as any;
+    customerAudience.audience = "customer";
+    expectFailure(/invalid audience/iu, () =>
+      materializeReleaseInputs(writeManifest(workspace.dir, customerAudience), path.join(tempDir(), "stage")),
     );
 
     const duplicateId = structuredClone(workspace.manifest) as any;
@@ -1204,6 +1302,368 @@ describe("offline release input adapter", () => {
     expect(`${failed.stdout.toString()}${failed.stderr.toString()}`).toMatch(/explicitly approved/iu);
     expect(existsSync(badStage)).toBe(false);
   });
+
+  test("stages optional faces and operator release availability for service and plugin inputs", () => {
+    const faces = `${JSON.stringify(
+      {
+        schema: "rebel.faces/v1",
+        faces: [
+          { face: "http", disposition: "direct", note: "OpenAPI defines the HTTP core." },
+          { face: "sdk", disposition: "direct", note: "Generated client." },
+          { face: "cli", disposition: "indirect", note: "Commands wrap the SDK." },
+          { face: "mcp", disposition: "intentionally-absent", note: "No MCP server." },
+          { face: "plugin", disposition: "unsupported", note: "No plugin face." },
+        ],
+      },
+      null,
+      2,
+    )}\n`;
+    const service = buildServiceWorkspace();
+    const serviceManifest = addWorkspaceFiles(service, { "notes.faces.json": faces });
+    serviceManifest.inputs[0].faces = { file: "notes.faces.json" };
+    serviceManifest.inputs[0].release.availability = "Limited";
+    const servicePath = writeManifest(service.dir, serviceManifest);
+    const stage = path.join(tempDir("release-inputs-faces-stage-"), "input");
+    const site = path.join(tempDir("release-inputs-faces-site-"), "site");
+    const result = buildReleaseDocsHub(servicePath, stage, site);
+    expect(result.files).toContain("notes/faces.json");
+    expect(result.sources.some((source) => source.role === "faces" && source.staged === "notes/faces.json")).toBe(true);
+    expect(result.profile.products[0].faces).toEqual({ file: "notes/faces.json" });
+    expect(result.profile.products[0].release).toEqual({
+      availability: "Limited",
+      tag: "v1.2.3",
+      version: "1.2.3",
+    });
+    const productHtml = readFileSync(path.join(site, "products/notes/index.html"), "utf8");
+    expect(productHtml).toContain('data-face="mcp"');
+    expect(productHtml).toContain('data-disposition="intentionally-absent"');
+    expect(readFileSync(path.join(site, "matrix/index.html"), "utf8")).toContain('data-release="Limited"');
+
+    const plugin = buildPluginWorkspace();
+    const pluginManifest = addWorkspaceFiles(plugin, { "widget.faces.json": faces });
+    pluginManifest.inputs[0].faces = { file: "widget.faces.json" };
+    pluginManifest.inputs[0].release.availability = "Conditional";
+    const pluginResult = buildReleaseDocsHub(
+      writeManifest(plugin.dir, pluginManifest),
+      path.join(tempDir("release-inputs-plugin-faces-stage-"), "input"),
+      path.join(tempDir("release-inputs-plugin-faces-site-"), "site"),
+    );
+    expect(pluginResult.profile.products[0].kind).toBe("plugin");
+    expect(pluginResult.profile.products[0].faces).toEqual({ file: "widget/faces.json" });
+    expect(pluginResult.profile.products[0].release).toEqual({
+      availability: "Conditional",
+      tag: "v0.4.0",
+      version: "0.4.0",
+    });
+
+    const badFaces = buildServiceWorkspace();
+    const badFacesManifest = addWorkspaceFiles(badFaces, {
+      "notes.faces.json": `${JSON.stringify({
+        schema: "rebel.faces/v1",
+        faces: [{ face: "http", disposition: "invented" }],
+      })}\n`,
+    });
+    badFacesManifest.inputs[0].faces = { file: "notes.faces.json" };
+    expectFailure(/disposition/iu, () =>
+      materializeReleaseInputs(writeManifest(badFaces.dir, badFacesManifest), path.join(tempDir(), "stage")),
+    );
+
+    const badRelease = buildServiceWorkspace();
+    const badReleaseManifest = structuredClone(badRelease.manifest) as any;
+    badReleaseManifest.inputs[0].release.availability = "Generally available";
+    expectFailure(/release availability/iu, () =>
+      materializeReleaseInputs(writeManifest(badRelease.dir, badReleaseManifest), path.join(tempDir(), "stage")),
+    );
+
+    const extraFaces = buildServiceWorkspace();
+    const extraFacesManifest = addWorkspaceFiles(extraFaces, { "notes.faces.json": faces });
+    extraFacesManifest.inputs[0].faces = { file: "notes.faces.json", extra: true } as any;
+    expectFailure(/unsupported field extra/iu, () =>
+      materializeReleaseInputs(writeManifest(extraFaces.dir, extraFacesManifest), path.join(tempDir(), "stage")),
+    );
+  });
+
+  test("stages private-only evidence and runtimeProbe as verified references and requires independent operator trust", () => {
+    const workspace = buildServiceWorkspace();
+    const fixture = privateEvidenceFixture("notes.features.json");
+    const manifest = addWorkspaceFiles(workspace, {
+      "notes.features.json": fixture.features("notes"),
+      "notes.evidence.json": fixture.evidence,
+      "notes.runtime.json": fixture.runtimeProbe,
+    });
+    manifest.audience = "private-engineering";
+    manifest.inputs[0].visibility = "private";
+    manifest.inputs[0].release.availability = "Released";
+    manifest.inputs[0].evidence = { file: "notes.evidence.json" };
+    manifest.inputs[0].runtimeProbe = { file: "notes.runtime.json" };
+    const manifestPath = writeManifest(workspace.dir, manifest);
+
+    const stage = path.join(tempDir("release-inputs-private-evidence-stage-"), "input");
+    const result = materializeReleaseInputs(manifestPath, stage);
+    expect(result.files).toContain("notes/evidence.json");
+    expect(result.files).toContain("notes/runtime-probe.json");
+    expect(result.profile.products[0].evidence).toEqual({ file: "notes/evidence.json" });
+    expect(result.profile.products[0].runtimeProbe).toEqual({ file: "notes/runtime-probe.json" });
+    expect(result.sources.some((source) => source.role === "evidence" && source.staged === "notes/evidence.json")).toBe(true);
+    expect(result.sources.some((source) => source.role === "runtimeProbe" && source.staged === "notes/runtime-probe.json")).toBe(true);
+
+    const untrustedSite = path.join(tempDir("release-inputs-private-untrusted-"), "site");
+    buildDocsHub(result.profile, result.inputDir, untrustedSite);
+    const untrustedHtml = readFileSync(path.join(untrustedSite, "products/notes/index.html"), "utf8");
+    expect(untrustedHtml).toContain('data-proof="unverified"');
+    expect(untrustedHtml).toContain('data-runtime="unknown"');
+    expect(untrustedHtml).not.toContain('data-proof="verified"');
+    expect(untrustedHtml).not.toContain('data-runtime="available"');
+
+    const trustPath = path.join(workspace.dir, "trust.json");
+    writeFileSync(
+      trustPath,
+      `${JSON.stringify(
+        {
+          schema: "rebel.evidence-trust/v1",
+          attestations: [
+            {
+              product: "notes",
+              file: "notes/evidence.json",
+              sha256: sha256(fixture.evidence),
+              subject: "notes",
+              edition: "v1.2.3",
+              features: [
+                {
+                  feature: "NTS-F-001",
+                  commit_sha: "b".repeat(40),
+                  tree_oid: "c".repeat(40),
+                  as_of_seq: 7,
+                  tier: 2,
+                },
+              ],
+            },
+          ],
+          runtimeProbes: [
+            {
+              product: "notes",
+              file: "notes/runtime-probe.json",
+              sha256: sha256(fixture.runtimeProbe),
+              edition: "v1.2.3",
+              service: "notes",
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const trustedStage = path.join(tempDir("release-inputs-private-trusted-stage-"), "input");
+    const trustedSite = path.join(tempDir("release-inputs-private-trusted-site-"), "site");
+    const trusted = buildReleaseDocsHub(manifestPath, trustedStage, trustedSite, trustPath);
+    expect(trusted.profile.audience).toBe("private-engineering");
+    const trustedHtml = readFileSync(path.join(trustedSite, "products/notes/index.html"), "utf8");
+    expect(trustedHtml).toContain('data-proof="verified"');
+    expect(trustedHtml).toContain('data-runtime="available"');
+
+    const tamperedTrustPath = path.join(workspace.dir, "trust-tampered.json");
+    const trustData = JSON.parse(readFileSync(trustPath, "utf8"));
+    trustData.attestations[0].sha256 = "1".repeat(64);
+    trustData.runtimeProbes[0].sha256 = "1".repeat(64);
+    writeFileSync(tamperedTrustPath, `${JSON.stringify(trustData, null, 2)}\n`);
+    const tamperedSite = path.join(tempDir("release-inputs-private-tampered-site-"), "site");
+    buildReleaseDocsHub(
+      manifestPath,
+      path.join(tempDir("release-inputs-private-tampered-stage-"), "input"),
+      tamperedSite,
+      tamperedTrustPath,
+    );
+    const tamperedHtml = readFileSync(path.join(tamperedSite, "products/notes/index.html"), "utf8");
+    expect(tamperedHtml).toContain('data-proof="unverified"');
+    expect(tamperedHtml).toContain('data-runtime="unknown"');
+    expect(tamperedHtml).not.toContain('data-proof="verified"');
+
+    const invalidTrustStage = path.join(tempDir("release-inputs-invalid-trust-stage-"), "input");
+    expectFailure(/Missing evidence trust input/iu, () =>
+      buildReleaseDocsHub(
+        manifestPath,
+        invalidTrustStage,
+        path.join(tempDir(), "site"),
+        path.join(workspace.dir, "missing-trust.json"),
+      ),
+    );
+    expect(existsSync(invalidTrustStage)).toBe(false);
+
+    const publicEvidence = buildServiceWorkspace();
+    const publicEvidenceManifest = addWorkspaceFiles(publicEvidence, {
+      "notes.evidence.json": fixture.evidence,
+    });
+    publicEvidenceManifest.inputs[0].evidence = { file: "notes.evidence.json" };
+    expectFailure(/private-only/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(publicEvidence.dir, publicEvidenceManifest),
+        path.join(tempDir(), "stage"),
+      ),
+    );
+
+    const publicProbe = buildPluginWorkspace();
+    const publicProbeManifest = addWorkspaceFiles(publicProbe, {
+      "widget.runtime.json": fixture.runtimeProbe,
+    });
+    publicProbeManifest.inputs[0].runtimeProbe = { file: "widget.runtime.json" };
+    expectFailure(/private-only/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(publicProbe.dir, publicProbeManifest),
+        path.join(tempDir(), "stage"),
+      ),
+    );
+  });
+
+  test("allows mixed public and private materials only in private-engineering profiles while respecting visibility", () => {
+    const workspace = buildServiceWorkspace();
+    const manifest = structuredClone(workspace.manifest) as any;
+    manifest.audience = "private-engineering";
+    const other = addOtherService(workspace.dir, "other", "private");
+    manifest.inputs.push(other);
+    const manifestPath = writeManifest(workspace.dir, manifest);
+    const stage = path.join(tempDir("release-inputs-mixed-stage-"), "input");
+    const site = path.join(tempDir("release-inputs-mixed-site-"), "site");
+    const result = buildReleaseDocsHub(manifestPath, stage, site);
+    expect(result.profile.products.map((product: any) => [product.id, product.visibility])).toEqual([
+      ["notes", "public"],
+      ["other", "private"],
+    ]);
+    expect(existsSync(path.join(site, "products/notes/index.html"))).toBe(true);
+    expect(existsSync(path.join(site, "products/other/index.html"))).toBe(true);
+
+    const publicWithPrivateContent = structuredClone(workspace.manifest) as any;
+    publicWithPrivateContent.audience = "private-engineering";
+    publicWithPrivateContent.inputs.push(addOtherService(workspace.dir, "other", "private"));
+    const leakFeatures = `${JSON.stringify(
+      {
+        schema: "rebel.feature-matrix/v1",
+        features: [
+          {
+            id: "NTS-L-001",
+            title: "Leaked row",
+            domain: "ops",
+            status: "Active",
+            modes: ["All"],
+            openapi_ops: [],
+            path: "crates/notes/src/private.rs",
+            notes: "Internal path leak.",
+          },
+        ],
+      },
+      null,
+      2,
+    )}\n`;
+    const leakManifest = addWorkspaceFiles(workspace, { "notes.features.json": leakFeatures });
+    leakManifest.audience = "private-engineering";
+    leakManifest.inputs.push(addOtherService(workspace.dir, "other", "private"));
+    expectFailure(/internal source path|private|path/iu, () =>
+      materializeReleaseInputs(writeManifest(workspace.dir, leakManifest), path.join(tempDir(), "stage")),
+    );
+
+    const publicEvidenceWorkspace = buildServiceWorkspace();
+    const publicEvidence = addWorkspaceFiles(publicEvidenceWorkspace, {
+      "notes.evidence.json": privateEvidenceFixture("notes").evidence,
+    });
+    publicEvidence.audience = "private-engineering";
+    publicEvidence.inputs.push(addOtherService(workspace.dir, "other", "private"));
+    publicEvidence.inputs[0].evidence = { file: "notes.evidence.json" };
+    expectFailure(/private-only/iu, () =>
+      materializeReleaseInputs(writeManifest(publicEvidenceWorkspace.dir, publicEvidence), path.join(tempDir(), "stage")),
+    );
+  });
+
+  test("accepts raw private markers only for private visibility and keeps public inputs and public-builder strict", () => {
+    const passingWorkspace = buildPluginWorkspace({
+      packageOverrides: {
+        capabilities: {
+          version: 1,
+          capabilities: [
+            {
+              id: "private-capability",
+              label: "Private capability",
+              summary: "Private summary.",
+              status: "Declared",
+              visibility: "private",
+              witnesses: [{ path: "crates/widget/src/lib.rs" }],
+            },
+          ],
+        },
+      },
+      conformance: {
+        ok: true,
+        unproven: 0,
+        findings: [],
+        checks: [
+          {
+            name: "T0.manifest",
+            status: "performed",
+            visibility: "private",
+            "x-internal": true,
+            witness: { path: "crates/widget/src/lib.rs" },
+          },
+        ],
+      },
+    });
+    const passingManifest = structuredClone(passingWorkspace.manifest) as any;
+    passingManifest.audience = "private-engineering";
+    passingManifest.inputs[0].visibility = "private";
+    const result = buildReleaseDocsHub(
+      writeManifest(passingWorkspace.dir, passingManifest),
+      path.join(tempDir("release-inputs-private-markers-stage-"), "input"),
+      path.join(tempDir("release-inputs-private-markers-site-"), "site"),
+    );
+    expect(result.profile.audience).toBe("private-engineering");
+    expect(result.profile.products[0].capabilities).toEqual({ file: "widget/capabilities.json" });
+    const capabilities = JSON.parse(readFileSync(path.join(result.inputDir, "widget/capabilities.json"), "utf8"));
+    expect(capabilities.capabilities[0].id).toBe("private-capability");
+    const conformance = JSON.parse(readFileSync(path.join(result.inputDir, "widget/conformance.json"), "utf8"));
+    expect(conformance.checks[0].name).toBe("T0.manifest");
+    expect(conformance.checks[0].status).toBe("performed");
+    const publicVersion = structuredClone(passingWorkspace.manifest) as any;
+    publicVersion.audience = "private-engineering";
+    publicVersion.inputs[0].visibility = "public";
+    expectFailure(/visibility|internal|witness/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(passingWorkspace.dir, publicVersion),
+        path.join(tempDir(), "stage"),
+      ),
+    );
+
+    const publicBuilderVersion = structuredClone(passingWorkspace.manifest) as any;
+    expectFailure(/visibility|internal|witness/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(passingWorkspace.dir, publicBuilderVersion),
+        path.join(tempDir(), "stage"),
+      ),
+    );
+
+    const serviceWorkspace = buildServiceWorkspace();
+    const markerConformance = JSON.stringify({
+      schema: "rebel.conformance/v1",
+      checks: [
+        {
+          name: "Contract shape",
+          status: "pass",
+          note: "Raw private marker only in a private manifest.",
+          visibility: "private",
+          "x-internal": true,
+          witnesses: [{ path: "crates/notes/src/lib.rs" }],
+        },
+      ],
+    });
+    const serviceManifest = addWorkspaceFiles(serviceWorkspace, {
+      "notes.conformance.json": `${markerConformance}\n`,
+    });
+    serviceManifest.audience = "private-engineering";
+    serviceManifest.inputs[0].visibility = "private";
+    const serviceResult = materializeReleaseInputs(
+      writeManifest(serviceWorkspace.dir, serviceManifest),
+      path.join(tempDir("release-inputs-private-service-markers-"), "input"),
+    );
+    const serviceConformance = JSON.parse(readFileSync(path.join(serviceResult.inputDir, "notes/conformance.json"), "utf8"));
+    expect(serviceConformance.checks[0].name).toBe("Contract shape");
+  });
+
 });
 
 function expectLocalAssets(siteDir: string): void {
