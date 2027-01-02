@@ -21,6 +21,8 @@ export interface SecuritySchemeView {
   readonly scheme: string;
   readonly bearerFormat?: string;
   readonly description?: string;
+  readonly apiKeyIn?: string;
+  readonly apiKeyName?: string;
 }
 
 export interface OperationAuth {
@@ -28,6 +30,7 @@ export interface OperationAuth {
   readonly label: string;
   readonly schemes: readonly string[];
   readonly specified: boolean;
+  readonly origin?: "operation" | "document" | "absent";
   readonly policyAuth?: string;
 }
 
@@ -81,6 +84,8 @@ export interface Operation {
   readonly aliasOf?: string;
   readonly specLabel: string;
   readonly runtimePath?: string;
+  readonly listener?: unknown;
+  readonly securitySchemes: readonly SecuritySchemeView[];
   readonly raw: JsonObject;
 }
 
@@ -119,6 +124,8 @@ export interface SchemaNode {
   readonly additionalProperties?: SchemaNode;
   readonly alternatives?: readonly { readonly kind: "oneOf" | "anyOf" | "allOf"; readonly schemas: readonly SchemaNode[] }[];
   readonly nullable?: boolean;
+  readonly types?: readonly string[];
+  readonly additionalPropertiesAllowed?: boolean;
   readonly unresolved?: boolean;
 }
 
@@ -146,6 +153,7 @@ function unescapeToken(token: string): string {
 
 /** Parse a local JSON Pointer reference into decoded tokens. */
 export function parsePointer(ref: string): string[] {
+  if (ref === "" || ref === "#") return [];
   if (!ref.startsWith("#/")) throw new Error(`Unsupported reference: ${ref}`);
   let fragment = ref.slice(2);
   try {
@@ -158,16 +166,23 @@ export function parsePointer(ref: string): string[] {
 
 /** Resolve a local JSON Pointer reference against a document. */
 export function resolvePointer(document: unknown, ref: string): unknown {
-  if (!ref.startsWith("#/")) return undefined;
+  if (ref !== "" && ref !== "#" && !ref.startsWith("#/")) return undefined;
+  let tokens: string[];
+  try {
+    tokens = parsePointer(ref);
+  } catch {
+    return undefined;
+  }
   let current: unknown = document;
-  for (const token of parsePointer(ref)) {
+  for (const token of tokens) {
     if (Array.isArray(current)) {
+      if (!/^(?:0|[1-9][0-9]*)$/u.test(token)) return undefined;
       const index = Number(token);
-      if (!Number.isInteger(index) || index < 0 || index >= current.length) return undefined;
+      if (!Number.isSafeInteger(index) || index < 0 || index >= current.length) return undefined;
       current = current[index];
       continue;
     }
-    if (!isRecord(current) || !(token in current)) return undefined;
+    if (!isRecord(current) || !Object.hasOwn(current, token)) return undefined;
     current = current[token];
   }
   return current;
@@ -177,7 +192,7 @@ export function resolvePointer(document: unknown, ref: string): unknown {
 export function deref(document: JsonObject, value: unknown, seen: Set<string> = new Set()): unknown {
   if (!isRecord(value) || typeof value.$ref !== "string") return value;
   const ref = value.$ref;
-  if (!ref.startsWith("#/")) return value;
+  if (!ref.startsWith("#/")) throw new Error(`Unsupported external reference: ${ref}`);
   if (seen.has(ref)) return value;
   const target = resolvePointer(document, ref);
   if (target === undefined) return value;
@@ -191,6 +206,24 @@ export function deref(document: JsonObject, value: unknown, seen: Set<string> = 
   if (Object.keys(siblings).length === 0) return resolved;
   if (isRecord(resolved)) return { ...resolved, ...siblings };
   return resolved;
+}
+
+/** Fail closed on any external `$ref` anywhere in a document. */
+function assertLocalRefs(value: unknown, context: string, seen: Set<unknown> = new Set()): void {
+  if (typeof value !== "object" || value === null) return;
+  if (seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) assertLocalRefs(item, context, seen);
+    seen.delete(value);
+    return;
+  }
+  const record = value as JsonObject;
+  if (typeof record.$ref === "string" && !record.$ref.startsWith("#/")) {
+    throw new Error(`Unsupported external reference in ${context}: ${record.$ref}`);
+  }
+  for (const child of Object.values(record)) assertLocalRefs(child, context, seen);
+  seen.delete(value);
 }
 
 interface PathItemResolution {
@@ -222,7 +255,7 @@ function resolvePathItemRecord(
     const targetPath = targetTokens[1]!;
     if (targetPath === label) throw new Error(`Self-referential Path Item at ${label}: ${ref}`);
     const paths = isRecord(document.paths) ? document.paths : {};
-    const targetRaw = paths[targetPath];
+    const targetRaw = Object.hasOwn(paths, targetPath) ? paths[targetPath] : undefined;
     if (!isRecord(targetRaw)) throw new Error(`Missing Path Item target at ${label}: ${ref}`);
     const targetResolved = resolvePathItemRecord(document, targetRaw, targetPath, next);
     resolved = targetResolved;
@@ -246,16 +279,23 @@ function resolvePathItemRecord(
 
 /** Resolve a Path Item Object including Path Item `$ref` aliases. */
 export function resolvePathItem(document: JsonObject, pathKey: string, seen: Set<string> = new Set()): PathItemResolution {
+  if (/[\x00-\x1f\x7f]/u.test(pathKey)) {
+    throw new Error(`Unsafe control character in OpenAPI path key: ${JSON.stringify(pathKey)}`);
+  }
   const paths = isRecord(document.paths) ? document.paths : {};
-  const raw = paths[pathKey];
+  const raw = Object.hasOwn(paths, pathKey) ? paths[pathKey] : undefined;
   if (!isRecord(raw)) throw new Error(`Missing path item for ${pathKey}`);
   return resolvePathItemRecord(document, raw, pathKey, seen);
 }
 
 /** Derive the contract major used in canonical operation keys. */
 export function deriveContractMajor(spec: SpecDocument): string {
-  if (spec.contractMajor !== undefined && String(spec.contractMajor).trim()) {
-    return String(spec.contractMajor).trim();
+  if (spec.contractMajor !== undefined) {
+    const explicit = String(spec.contractMajor).trim();
+    if (!/^[0-9]+$/u.test(explicit)) {
+      throw new Error(`Invalid contractMajor: ${String(spec.contractMajor)}`);
+    }
+    return explicit;
   }
   const doc = spec.document;
   const info = isRecord(doc.info) ? doc.info : {};
@@ -267,11 +307,13 @@ export function deriveContractMajor(spec: SpecDocument): string {
     info["x-artifacts-contract-version"],
     info["x-contract-version"],
   ]) {
-    if (typeof value === "number" || (typeof value === "string" && value.trim())) {
-      return String(value).replace(/^v/iu, "");
+    if (typeof value === "number" && Number.isInteger(value) && value >= 0) return String(value);
+    if (typeof value === "string") {
+      const match = /^v?([0-9]+)$/iu.exec(value.trim());
+      if (match) return match[1]!;
     }
   }
-  const paths = isRecord(doc.paths) ? Object.keys(doc.paths) : [];
+  const paths = isRecord(doc.paths) ? Object.keys(doc.paths).sort() : [];
   for (const path of paths) {
     const match = /^\/v(\d+)(?:\/|$)/u.exec(path);
     if (match) return match[1]!;
@@ -346,35 +388,64 @@ export function classifyOperationAuth(
         label: `listener policy (${policyAuth.trim()})`,
         schemes: [],
         specified: true,
+        origin: "absent",
         policyAuth: policyAuth.trim(),
       };
     }
-    return { kind: "unspecified", label: "unspecified in spec", schemes: [], specified: false };
+    return {
+      kind: "unspecified",
+      label: "unspecified in spec",
+      schemes: [],
+      specified: false,
+      origin: "absent",
+    };
   }
   if (!Array.isArray(effective)) {
-    return { kind: "unspecified", label: "unspecified in spec", schemes: [], specified: false };
+    return {
+      kind: "unspecified",
+      label: "unspecified in spec",
+      schemes: [],
+      specified: false,
+      origin: hasOwnSecurity ? "operation" : "document",
+    };
   }
+  const source = hasOwnSecurity ? "operation" : "document";
   if (effective.length === 0) {
-    return { kind: "none", label: "none declared", schemes: [], specified: true };
+    return {
+      kind: "none",
+      label: "none declared",
+      schemes: [],
+      specified: true,
+      origin: source,
+    };
   }
   const schemes = collectSchemes(effective);
+  const suffix = hasOwnSecurity ? "" : " (document default)";
   if (hasEmptyRequirement(effective)) {
     const named = effective.filter((item) => isRecord(item) && Object.keys(item).length > 0);
     if (named.length === 0) {
-      return { kind: "optional", label: "optional (anonymous allowed)", schemes: [], specified: true };
+      return {
+        kind: "optional",
+        label: "optional (anonymous allowed)",
+        schemes: [],
+        specified: true,
+        origin: source,
+      };
     }
     return {
       kind: "optional",
-      label: `optional ${describeRequirements(named)}`,
+      label: `optional ${describeRequirements(named)}${suffix}`,
       schemes,
       specified: true,
+      origin: source,
     };
   }
   return {
     kind: "declared",
-    label: `requires ${describeRequirements(effective)}`,
+    label: `requires ${describeRequirements(effective)}${suffix}`,
     schemes,
     specified: true,
+    origin: source,
   };
 }
 
@@ -385,7 +456,7 @@ function policyAuthFor(listener: unknown, listenerPolicy: unknown): string | und
   return undefined;
 }
 
-function extractMediaContent(content: unknown): MediaContent[] {
+function extractMediaContent(document: JsonObject, content: unknown): MediaContent[] {
   if (!isRecord(content)) return [];
   return Object.entries(content).map(([mediaType, media]) => {
     const record = isRecord(media) ? media : {};
@@ -393,7 +464,9 @@ function extractMediaContent(content: unknown): MediaContent[] {
     if (record.example !== undefined) examples.push(record.example);
     if (isRecord(record.examples)) {
       for (const item of Object.values(record.examples)) {
-        if (isRecord(item) && item.value !== undefined) examples.push(item.value);
+        const resolved = isRecord(item) && typeof item.$ref === "string" ? deref(document, item) : item;
+        if (isRecord(resolved) && resolved.value !== undefined) examples.push(resolved.value);
+        else if (resolved !== undefined && !isRecord(resolved)) examples.push(resolved);
       }
     }
     return {
@@ -442,7 +515,7 @@ function extractRequestBody(document: JsonObject, raw: unknown): RequestBodyView
   return {
     required: body.required === true,
     description: asString(body.description),
-    content: extractMediaContent(body.content),
+    content: extractMediaContent(document, body.content),
   };
 }
 
@@ -454,7 +527,7 @@ function extractResponses(document: JsonObject, raw: unknown): ResponseView[] {
     return {
       status,
       description: asString(record.description),
-      content: extractMediaContent(record.content),
+      content: extractMediaContent(document, record.content),
     };
   });
 }
@@ -470,11 +543,17 @@ export function extractOperations(
   spec: SpecDocument,
 ): Operation[] {
   const doc = spec.document;
+  assertLocalRefs(doc, specLabel);
   const paths = isRecord(doc.paths) ? doc.paths : {};
   const contractMajor = deriveContractMajor(spec);
   const policyAuth = policyAuthFor(listener, listenerPolicy);
+  const securitySchemes = extractSecuritySchemes(doc);
   const operations: Operation[] = [];
+  const seenCanonical = new Set<string>();
   for (const pathKey of Object.keys(paths)) {
+    if (/[\x00-\x1f\x7f]/u.test(pathKey)) {
+      throw new Error(`Unsafe control character in OpenAPI path key: ${JSON.stringify(pathKey)}`);
+    }
     const resolved = resolvePathItem(doc, pathKey);
     const item = resolved.item;
     const pathParameters = item.parameters;
@@ -484,6 +563,11 @@ export function extractOperations(
       const operation = rawOperation;
       const templatePath = canonicalPathTemplate(pathKey);
       const uppercaseMethod = method.toUpperCase();
+      const canonicalKey = canonicalOperationKey(productId, surface, contractMajor, uppercaseMethod, templatePath);
+      if (seenCanonical.has(canonicalKey)) {
+        throw new Error(`Duplicate canonical operation key: ${canonicalKey}`);
+      }
+      seenCanonical.add(canonicalKey);
       const tags = Array.isArray(operation.tags)
         ? operation.tags.filter((tag): tag is string => typeof tag === "string" && tag.trim() !== "")
         : [];
@@ -504,7 +588,7 @@ export function extractOperations(
         contractMajor,
         method: uppercaseMethod,
         path: templatePath,
-        canonicalKey: canonicalOperationKey(productId, surface, contractMajor, uppercaseMethod, templatePath),
+        canonicalKey,
         ...(operationId ? { operationId } : {}),
         summary,
         description: asString(operation.description),
@@ -522,6 +606,8 @@ export function extractOperations(
         ...(resolved.aliasOf ? { aliasOf: resolved.aliasOf } : {}),
         specLabel,
         ...(runtimePath ? { runtimePath } : {}),
+        ...(listener !== undefined ? { listener } : {}),
+        securitySchemes,
         raw: operation,
       });
     }
@@ -531,16 +617,22 @@ export function extractOperations(
 
 /** Extract the declared security schemes for a document. */
 export function extractSecuritySchemes(document: JsonObject): SecuritySchemeView[] {
+  assertLocalRefs(document, "securitySchemes");
   const components = isRecord(document.components) ? document.components : {};
   const schemes = isRecord(components.securitySchemes) ? components.securitySchemes : {};
   return Object.entries(schemes).map(([name, raw]) => {
-    const scheme = isRecord(raw) ? raw : {};
+    const resolved = deref(document, raw);
+    const scheme = isRecord(resolved) ? resolved : {};
+    const apiKeyIn = asString(scheme.in) || undefined;
+    const apiKeyName = asString(scheme.name) || undefined;
     return {
       name,
       type: asString(scheme.type),
       scheme: asString(scheme.scheme),
       ...(asString(scheme.bearerFormat) ? { bearerFormat: asString(scheme.bearerFormat) } : {}),
       ...(asString(scheme.description) ? { description: asString(scheme.description) } : {}),
+      ...(apiKeyIn ? { apiKeyIn } : {}),
+      ...(apiKeyName ? { apiKeyName } : {}),
     };
   });
 }
@@ -643,7 +735,7 @@ export function buildSchemaNode(
     const ref = schema.$ref;
     const refName = refNameFor(ref);
     if (!ref.startsWith("#/")) {
-      return { kind: "ref", refName: ref, unresolved: true, description: "External schema reference." };
+      throw new Error(`Unsupported external schema reference: ${ref}`);
     }
     if (stack.includes(ref)) {
       return {
@@ -667,6 +759,9 @@ export function buildSchemaNode(
   }
   const description = asString(schema.description) || undefined;
   const title = asString(schema.title) || undefined;
+  const typesRaw = Array.isArray(schema.type)
+    ? schema.type.filter((value): value is string => typeof value === "string")
+    : undefined;
   const base = {
     ...(description ? { description } : {}),
     ...(title ? { title } : {}),
@@ -674,23 +769,13 @@ export function buildSchemaNode(
     ...(schema.const !== undefined ? { constValue: schema.const } : {}),
     ...(Array.isArray(schema.enum) ? { enumValues: schema.enum } : {}),
     ...(schemaHasNull(schema) ? { nullable: true } : {}),
+    ...(typesRaw && typesRaw.length > 0 ? { types: typesRaw } : {}),
   };
   if (Array.isArray(schema.enum) && schema.enum.length > 0) {
     return { kind: "enum", type: schemaTypeName(schema) || "enum", ...base };
   }
-  const compositionKeys = ["oneOf", "anyOf", "allOf"] as const;
-  const compositions = compositionKeys.filter((key) => Array.isArray(schema[key]));
-  if (compositions.length > 0) {
-    const alternatives = compositions.map((kind) => ({
-      kind,
-      schemas: (schema[kind] as unknown[]).map((item) =>
-        buildSchemaNode(document, item, options, stack, depth + 1, shared),
-      ),
-    }));
-    return { kind: "composition", ...base, alternatives };
-  }
   const typeName = schemaTypeName(schema);
-  if (typeName === "object" || isRecord(schema.properties)) {
+  const objectFields = () => {
     const propertiesRaw = isRecord(schema.properties) ? schema.properties : {};
     const required = Array.isArray(schema.required)
       ? schema.required.filter((item): item is string => typeof item === "string")
@@ -700,16 +785,50 @@ export function buildSchemaNode(
       required: required.includes(name),
       schema: buildSchemaNode(document, child, options, stack, depth + 1, shared),
     }));
-    const additional = isRecord(schema.additionalProperties) || typeof schema.additionalProperties === "boolean"
-      ? buildSchemaNode(document, schema.additionalProperties, options, stack, depth + 1, shared)
-      : undefined;
+    let additional: SchemaNode | undefined;
+    let additionalPropertiesAllowed: boolean | undefined;
+    if (schema.additionalProperties === false) {
+      additionalPropertiesAllowed = false;
+      additional = { kind: "any", type: "never" };
+    } else if (schema.additionalProperties === true) {
+      additionalPropertiesAllowed = true;
+    } else if (schema.additionalProperties !== undefined) {
+      additional = buildSchemaNode(document, schema.additionalProperties, options, stack, depth + 1, shared);
+    }
+    return {
+      required,
+      properties,
+      ...(additional ? { additionalProperties: additional } : {}),
+      ...(additionalPropertiesAllowed !== undefined ? { additionalPropertiesAllowed } : {}),
+    };
+  };
+  const objectLike =
+    typeName === "object" ||
+    isRecord(schema.properties) ||
+    schema.additionalProperties !== undefined ||
+    Array.isArray(schema.required);
+  const compositionKeys = ["oneOf", "anyOf", "allOf"] as const;
+  const compositions = compositionKeys.filter((key) => Array.isArray(schema[key]));
+  if (compositions.length > 0) {
+    const alternatives = compositions.map((kind) => ({
+      kind,
+      schemas: (schema[kind] as unknown[]).map((item) =>
+        buildSchemaNode(document, item, options, stack, depth + 1, shared),
+      ),
+    }));
+    return {
+      kind: "composition",
+      ...base,
+      alternatives,
+      ...(objectLike ? objectFields() : {}),
+    };
+  }
+  if (objectLike) {
     return {
       kind: "object",
       type: "object",
       ...base,
-      required,
-      properties,
-      ...(additional && additional.kind !== "any" ? { additionalProperties: additional } : {}),
+      ...objectFields(),
     };
   }
   if (typeName === "array" || schema.items !== undefined) {
@@ -746,9 +865,6 @@ function sampleForType(type: string, format: string | undefined): unknown {
         default:
           return "string";
       }
-    case "integer":
-    case "number":
-      return 0;
     case "boolean":
       return false;
     case "null":
@@ -758,58 +874,105 @@ function sampleForType(type: string, format: string | undefined): unknown {
   }
 }
 
-function buildExample(document: JsonObject, schema: unknown, stack: readonly string[], depth: number): unknown {
-  if (depth > 6) return null;
+function sampleForSchema(schema: JsonObject, type: string, format: string | undefined): unknown {
+  if (type === "integer" || type === "number") {
+    const exclusiveMinimum = schema.exclusiveMinimum;
+    if (typeof exclusiveMinimum === "number") {
+      return type === "integer"
+        ? Math.floor(exclusiveMinimum) + 1
+        : exclusiveMinimum + (Number.isInteger(exclusiveMinimum) ? 1 : 0.01);
+    }
+    const minimum = schema.minimum;
+    if (typeof minimum === "number") {
+      if (exclusiveMinimum === true) {
+        return type === "integer" ? Math.floor(minimum) + 1 : minimum + 0.01;
+      }
+      return minimum;
+    }
+    if (exclusiveMinimum === true) return 1;
+    return 0;
+  }
+  return sampleForType(type, format);
+}
+
+interface ExampleBudget {
+  remaining: number;
+}
+
+const MAX_EXAMPLE_PROPERTIES = 16;
+
+function buildExample(
+  document: JsonObject,
+  schema: unknown,
+  stack: readonly string[],
+  depth: number,
+  budget: ExampleBudget,
+): unknown {
+  if (depth > 6 || budget.remaining <= 0) return null;
+  budget.remaining -= 1;
   if (!isRecord(schema)) return schema === true ? "value" : null;
   if (typeof schema.$ref === "string") {
-    if (!schema.$ref.startsWith("#/") || stack.includes(schema.$ref)) return null;
+    if (!schema.$ref.startsWith("#/")) {
+      throw new Error(`Unsupported external schema reference: ${schema.$ref}`);
+    }
+    if (stack.includes(schema.$ref)) return null;
     const target = resolvePointer(document, schema.$ref);
     if (!isRecord(target)) return null;
     const siblings: JsonObject = {};
     for (const [key, value] of Object.entries(schema)) {
       if (key !== "$ref") siblings[key] = value;
     }
-    return buildExample(document, { ...target, ...siblings }, [...stack, schema.$ref], depth + 1);
+    return buildExample(document, { ...target, ...siblings }, [...stack, schema.$ref], depth + 1, budget);
   }
   if (schema.example !== undefined) return schema.example;
+  if (Array.isArray(schema.examples) && schema.examples.length > 0) return schema.examples[0];
   if (schema.const !== undefined) return schema.const;
   if (schema.default !== undefined) return schema.default;
   if (Array.isArray(schema.enum) && schema.enum.length > 0) return schema.enum[0];
+  let result: unknown;
   for (const key of ["oneOf", "anyOf"] as const) {
     const list = schema[key];
     if (Array.isArray(list) && list.length > 0) {
-      return buildExample(document, list[0], stack, depth + 1);
+      result = buildExample(document, list[0], stack, depth + 1, budget);
+      break;
     }
   }
   if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
     const merged: JsonObject = {};
     for (const item of schema.allOf) {
-      const sample = buildExample(document, item, stack, depth + 1);
+      const sample = buildExample(document, item, stack, depth + 1, budget);
       if (isRecord(sample)) Object.assign(merged, sample);
     }
-    return merged;
+    result = isRecord(result) ? { ...merged, ...result } : merged;
   }
   const typeName = schemaTypeName(schema);
-  if (typeName === "object" || isRecord(schema.properties)) {
-    const out: JsonObject = {};
+  if (typeName === "object" || isRecord(schema.properties) || schema.additionalProperties !== undefined) {
+    const out: JsonObject = isRecord(result) ? { ...result } : {};
     const properties = isRecord(schema.properties) ? schema.properties : {};
-    const required = Array.isArray(schema.required) ? schema.required : [];
-    const keys = Object.keys(properties).filter((name) => required.includes(name));
-    for (const name of Object.keys(properties)) {
-      if (!keys.includes(name) && keys.length < 8) keys.push(name);
-    }
-    for (const name of keys) {
-      out[name] = buildExample(document, properties[name], stack, depth + 1);
+    const required = Array.isArray(schema.required)
+      ? schema.required.filter((item): item is string => typeof item === "string")
+      : [];
+    const names = Object.keys(properties);
+    const ordered = [
+      ...names.filter((name) => required.includes(name)),
+      ...names.filter((name) => !required.includes(name)),
+    ];
+    let count = Object.keys(out).length;
+    for (const name of ordered) {
+      if (count >= MAX_EXAMPLE_PROPERTIES || budget.remaining <= 0) break;
+      out[name] = buildExample(document, properties[name], stack, depth + 1, budget);
+      count += 1;
     }
     return out;
   }
+  if (result !== undefined) return result;
   if (typeName === "array" || schema.items !== undefined) {
-    return [buildExample(document, schema.items, stack, depth + 1)];
+    return [buildExample(document, schema.items, stack, depth + 1, budget)];
   }
-  return sampleForType(typeName, typeof schema.format === "string" ? schema.format : undefined);
+  return sampleForSchema(schema, typeName, typeof schema.format === "string" ? schema.format : undefined);
 }
 
 /** Generate a concise JSON example from a schema. */
 export function schemaExample(document: JsonObject, schema: unknown): unknown {
-  return buildExample(document, schema, [], 0);
+  return buildExample(document, schema, [], 0, { remaining: 256 });
 }

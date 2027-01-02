@@ -1,7 +1,8 @@
 (function () {
   "use strict";
 
-  var THEME_KEY = "rebel-docs-theme";
+  var THEME_KEY = "docs-hub-theme";
+  var MULTI_SEP = "\u001f";
 
   function copyText(text, done) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -51,11 +52,13 @@
     var order = ["system", "light", "dark"];
     var labels = { system: "System", light: "Light", dark: "Dark" };
     function current() {
+      var fallback = document.documentElement.dataset.brandMode;
+      if (fallback !== "light" && fallback !== "dark" && fallback !== "system") fallback = "system";
       try {
         var value = localStorage.getItem(THEME_KEY);
-        return value === "light" || value === "dark" ? value : "system";
+        return value === "light" || value === "dark" ? value : fallback;
       } catch (error) {
-        return "system";
+        return fallback;
       }
     }
     function paint() {
@@ -87,8 +90,15 @@
     return String(value || "").toLowerCase().trim();
   }
 
+  function splitMulti(value) {
+    return String(value || "")
+      .split(MULTI_SEP)
+      .map(lowerTerm)
+      .filter(Boolean);
+  }
+
   function matchesItem(item, filters) {
-    var data = item.dataset;
+    var data = item.dataset || {};
     if (filters.search) {
       var terms = lowerTerm(filters.search).split(/\s+/).filter(Boolean);
       var haystack = lowerTerm(data.search) + " " + lowerTerm(item.textContent);
@@ -96,15 +106,19 @@
         if (haystack.indexOf(terms[i]) === -1) return false;
       }
     }
-    if (filters.product && data.product !== filters.product) return false;
-    if (filters.method && data.method !== filters.method) return false;
-    if (filters.tag && data.tag !== filters.tag) return false;
-    if (filters.auth && data.auth !== filters.auth) return false;
-    if (filters.status && data.status !== filters.status) return false;
-    if (filters.domain && data.domain !== filters.domain) return false;
+    if (filters.product && lowerTerm(data.product) !== lowerTerm(filters.product)) return false;
+    if (filters.method && lowerTerm(data.method) !== lowerTerm(filters.method)) return false;
+    if (filters.tag) {
+      var tags = splitMulti(data.tags);
+      if (tags.length === 0 && data.tag) tags = [lowerTerm(data.tag)];
+      if (tags.indexOf(lowerTerm(filters.tag)) === -1) return false;
+    }
+    if (filters.auth && lowerTerm(data.auth) !== lowerTerm(filters.auth)) return false;
+    if (filters.status && lowerTerm(data.status) !== lowerTerm(filters.status)) return false;
+    if (filters.domain && lowerTerm(data.domain) !== lowerTerm(filters.domain)) return false;
     if (filters.mode) {
-      var modes = String(data.modes || "").split(/\s+/);
-      if (modes.indexOf(filters.mode) === -1) return false;
+      var modes = splitMulti(data.modes);
+      if (modes.indexOf(lowerTerm(filters.mode)) === -1) return false;
     }
     return true;
   }
@@ -223,9 +237,11 @@
     window.addEventListener("hashchange", highlightHash);
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", init);
+    } else {
+      init();
+    }
   }
 })();

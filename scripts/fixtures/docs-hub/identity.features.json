@@ -35,7 +35,6 @@
         "identity:http:1:GET:/.well-known/openid-configuration",
         "identity:http:1:GET:/.well-known/jwks.json"
       ],
-      "gate": "cargo test -p identity-proto",
       "notes": "Discovery metadata and the public JSON Web Key Set publish the issuer, endpoints and rotation keys."
     },
     {
@@ -49,7 +48,6 @@
       "openapi_ops": [
         "identity:http:1:GET:/v1/features"
       ],
-      "gate": "cargo test -p identity-http",
       "notes": "Reads back the service name, package version, public API major, capability ids and optional limitations."
     },
     {
@@ -63,7 +61,6 @@
       "openapi_ops": [
         "identity:http:1:GET:/v1/brands/current"
       ],
-      "gate": "cargo test -p identity-http",
       "notes": "Resolves the active brand profile from the request host without a query override."
     },
     {
@@ -79,7 +76,6 @@
         "identity:http:1:GET:/v1/projects/{projectId}/members",
         "identity:http:1:POST:/v1/projects/{projectId}/binding-token"
       ],
-      "gate": "cargo test -p identity-http",
       "notes": "Project reads, roster membership and short-lived home-host binding tokens for trusted clients."
     },
     {
@@ -94,7 +90,6 @@
         "identity:http:1:GET:/v1/audit",
         "identity:http:1:DELETE:/account/sessions/{sessionId}"
       ],
-      "gate": "cargo test -p identity-store",
       "notes": "Append-only audit reads and revocation of a single signed-in account session."
     },
     {
@@ -106,7 +101,6 @@
         "Local"
       ],
       "openapi_ops": [],
-      "gate": "cargo test -p identity-http",
       "notes": "Local issuer semantics with one owner account and no external identity provider."
     }
   ]

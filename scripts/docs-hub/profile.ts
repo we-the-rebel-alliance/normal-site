@@ -1,6 +1,6 @@
 /** Profile schema, input allowlisting and feature matrix loading for the docs hub. */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   extractOperations,
@@ -251,21 +251,44 @@ export function validateProfile(raw: unknown): DocsProfile {
       need(ID_PATTERN.test(specId), `Invalid spec id: ${specId}`);
       need(!specIds.has(specId), `Duplicate spec id for ${id}: ${specId}`);
       specIds.add(specId);
-      const runtimePath = optionalString(specRaw.runtimePath, `${id}.specs[${specIndex}].runtimePath`);
+      let runtimePath: string | undefined;
+      if (specRaw.runtimePath !== undefined) {
+        const runtimeRaw = needString(specRaw.runtimePath, `${id}.specs[${specIndex}].runtimePath`);
+        need(!/[\x00-\x1f\x7f]/u.test(runtimeRaw), `Invalid runtimePath for ${id}.${specId}`);
+        if (runtimeRaw.startsWith("/")) {
+          need(
+            /^\/[A-Za-z0-9._~:@!$&'()*+,;=%{}/-]*$/u.test(runtimeRaw),
+            `Invalid runtimePath for ${id}.${specId}`,
+          );
+          runtimePath = runtimeRaw;
+        } else {
+          runtimePath = validateUrl(runtimeRaw, `${id}.specs[${specIndex}].runtimePath`);
+        }
+      }
       const contractRaw = specRaw.contractMajor;
-      need(
-        contractRaw === undefined ||
-          typeof contractRaw === "string" ||
-          typeof contractRaw === "number",
-        `Invalid contractMajor for ${id}.${specId}`,
-      );
+      let contractMajor: string | number | undefined;
+      if (contractRaw !== undefined) {
+        if (typeof contractRaw === "number") {
+          need(
+            Number.isInteger(contractRaw) && contractRaw >= 0,
+            `Invalid contractMajor for ${id}.${specId}`,
+          );
+          contractMajor = contractRaw;
+        } else if (typeof contractRaw === "string") {
+          const trimmed = contractRaw.trim();
+          need(/^[0-9]+$/u.test(trimmed), `Invalid contractMajor for ${id}.${specId}`);
+          contractMajor = trimmed;
+        } else {
+          throw new Error(`Invalid contractMajor for ${id}.${specId}`);
+        }
+      }
       return {
         id: specId,
         label: needString(specRaw.label, `${id}.specs[${specIndex}].label`),
         file: needString(specRaw.file, `${id}.specs[${specIndex}].file`),
         ...(runtimePath ? { runtimePath } : {}),
         ...(specRaw.listener !== undefined ? { listener: specRaw.listener } : {}),
-        ...(contractRaw !== undefined ? { contractMajor: contractRaw } : {}),
+        ...(contractMajor !== undefined ? { contractMajor } : {}),
       };
     });
     const fileBox = (key: "featureMatrix" | "capabilities" | "conformance") => {
@@ -313,49 +336,180 @@ function resolveInside(inputDir: string, relative: string, label: string): strin
   need(!path.isAbsolute(relative), `${label} must be a relative path`);
   const root = path.resolve(inputDir);
   const full = path.resolve(root, relative);
-  need(full === root || full.startsWith(root + path.sep), `${label} escapes the input directory`);
+  need(full.startsWith(root + path.sep), `${label} escapes the input directory`);
   need(existsSync(full) && statSync(full).isFile(), `Missing input file for ${label}: ${relative}`);
-  return full;
+  const realRoot = realpathSync(root);
+  const realFull = realpathSync(full);
+  need(realFull.startsWith(realRoot + path.sep), `${label} escapes the input directory`);
+  return realFull;
+}
+
+function parseJsonStrict(raw: string, label: string): unknown {
+  let index = 0;
+  const len = raw.length;
+  const fail = (message: string): never => {
+    throw new Error(`Invalid JSON in ${label}: ${message}`);
+  };
+  const skipWs = () => {
+    while (index < len && /\s/u.test(raw[index]!)) index += 1;
+  };
+  const parseString = (): string => {
+    if (raw[index] !== '"') return fail("expected string");
+    const start = index;
+    index += 1;
+    while (index < len) {
+      const ch = raw[index];
+      if (ch === '"') {
+        index += 1;
+        try {
+          return JSON.parse(raw.slice(start, index)) as string;
+        } catch {
+          return fail("invalid string");
+        }
+      }
+      if (ch === "\\") {
+        index += 1;
+        if (index >= len) return fail("unterminated escape");
+        const esc = raw[index]!;
+        if (esc === "u") {
+          const hex = raw.slice(index + 1, index + 5);
+          if (!/^[0-9a-fA-F]{4}$/u.test(hex)) return fail("invalid unicode escape");
+          index += 5;
+        } else if ('"\\/bfnrt'.includes(esc)) {
+          index += 1;
+        } else {
+          return fail("invalid escape");
+        }
+        continue;
+      }
+      if (ch !== undefined && ch < " ") return fail("control character in string");
+      index += 1;
+    }
+    return fail("unterminated string");
+  };
+  const parseNumber = (): number => {
+    const match = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/u.exec(raw.slice(index));
+    if (!match) return fail("invalid number");
+    index += match[0].length;
+    return Number(match[0]);
+  };
+  const parseArray = (): unknown[] => {
+    index += 1;
+    skipWs();
+    const out: unknown[] = [];
+    if (raw[index] === "]") {
+      index += 1;
+      return out;
+    }
+    while (true) {
+      out.push(parseValue());
+      skipWs();
+      if (raw[index] === ",") {
+        index += 1;
+        continue;
+      }
+      if (raw[index] === "]") {
+        index += 1;
+        return out;
+      }
+      return fail("expected , or ]");
+    }
+  };
+  const parseObject = (): Record<string, unknown> => {
+    index += 1;
+    skipWs();
+    const out: Record<string, unknown> = {};
+    if (raw[index] === "}") {
+      index += 1;
+      return out;
+    }
+    while (true) {
+      skipWs();
+      const key = parseString();
+      if (Object.hasOwn(out, key)) return fail(`duplicate key "${key}"`);
+      skipWs();
+      if (raw[index] !== ":") return fail("expected :");
+      index += 1;
+      const value = parseValue();
+      Object.defineProperty(out, key, { value, enumerable: true, configurable: true, writable: true });
+      skipWs();
+      if (raw[index] === ",") {
+        index += 1;
+        continue;
+      }
+      if (raw[index] === "}") {
+        index += 1;
+        return out;
+      }
+      return fail("expected , or }");
+    }
+  };
+  const parseValue = (): unknown => {
+    skipWs();
+    const ch = raw[index];
+    if (ch === "{") return parseObject();
+    if (ch === "[") return parseArray();
+    if (ch === '"') return parseString();
+    if (raw.startsWith("true", index)) {
+      index += 4;
+      return true;
+    }
+    if (raw.startsWith("false", index)) {
+      index += 5;
+      return false;
+    }
+    if (raw.startsWith("null", index)) {
+      index += 4;
+      return null;
+    }
+    if (ch !== undefined && (ch === "-" || (ch >= "0" && ch <= "9"))) return parseNumber();
+    return fail("unexpected token");
+  };
+  const result = parseValue();
+  skipWs();
+  if (index !== len) return fail("trailing data");
+  return result;
 }
 
 function readJsonFile(inputDir: string, relative: string, label: string): { value: unknown; raw: string } {
   const full = resolveInside(inputDir, relative, label);
   const raw = readFileSync(full, "utf8");
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    throw new Error(`Invalid JSON in ${relative}`);
-  }
+  const value = parseJsonStrict(raw, relative);
   return { value, raw };
 }
 
 /** Refuse private markers and internal source evidence for the public-builder audience. */
 export function assertPublicSafe(value: unknown, context: string): void {
   const stack = new Set<unknown>();
+  const visibilityPattern = /["']?(?:x-)?visibility["']?\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^#\s,;}\]]+))/giu;
+  const patterns: ReadonlyArray<{ readonly regex: RegExp; readonly reason: string }> = [
+    {
+      regex: /(?:^|[\s`'"(\[:=\[]|\.\/)(?:(?:crates|apps|packages|src|scripts|\.github)\/|docs\/[\w.-]+)/iu,
+      reason: "internal source path",
+    },
+    {
+      regex: /github\.com\/[\w.-]+\/[\w.-]+\/(?:blob|commit|tree)\//iu,
+      reason: "source witness link",
+    },
+    {
+      regex: /raw\.githubusercontent\.com\//iu,
+      reason: "source witness link",
+    },
+    {
+      regex: /(?:^|[\s`'"(\[:=\[]|\.\/)(?:\/|\.\/)?(?:home|Users|tmp|workspace|workspaces|var|etc|opt|root)\//iu,
+      reason: "local filesystem path",
+    },
+    { regex: /[A-Za-z]:\\/u, reason: "local filesystem path" },
+    { regex: /file:\/\//iu, reason: "local file reference" },
+    { regex: /\b[0-9a-f]{40}\b/iu, reason: "full commit hash" },
+  ];
   const checkString = (text: string, field: string) => {
-    need(!/^\s*visibility\s*:\s*["']?private["']?\s*$/imu.test(text), `${context}: private visibility in ${field}`);
-    need(
-      !/"(?:visibility)"\s*:\s*"private"/iu.test(text),
-      `${context}: private visibility in ${field}`,
-    );
-    const patterns: ReadonlyArray<{ readonly regex: RegExp; readonly reason: string }> = [
-      {
-        regex: /(?:^|[\s`'"(])(?:(?:crates|apps|packages|src|scripts|\.github)\/|docs\/[\w.-]+)/u,
-        reason: "internal source path",
-      },
-      {
-        regex: /github\.com\/[\w.-]+\/[\w.-]+\/blob\/[0-9a-f]{7,}/iu,
-        reason: "pinned source witness",
-      },
-      {
-        regex: /(?:^|[\s`'"(])\/(?:home|Users|tmp|workspace)\//u,
-        reason: "local filesystem path",
-      },
-      { regex: /^[A-Za-z]:\\/u, reason: "local filesystem path" },
-      { regex: /file:\/\//iu, reason: "local file reference" },
-      { regex: /\b[0-9a-f]{40}\b/iu, reason: "full commit hash" },
-    ];
+    visibilityPattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = visibilityPattern.exec(text)) !== null) {
+      const raw = match[1] ?? match[2] ?? match[3] ?? "";
+      need(raw.trim() === "public", `${context}: non-public visibility in ${field}`);
+    }
     for (const { regex, reason } of patterns) {
       need(!regex.test(text), `${context}: ${reason} in ${field}`);
     }
@@ -374,18 +528,22 @@ export function assertPublicSafe(value: unknown, context: string): void {
       return;
     }
     const record = node as Record<string, unknown>;
-    if (typeof record.visibility === "string" && record.visibility.toLowerCase() === "private") {
-      throw new Error(`${context}: private visibility in ${field}`);
-    }
     for (const [key, child] of Object.entries(record)) {
-      if (key.toLowerCase() === "witnesses") {
-        const empty =
-          child === null ||
-          child === undefined ||
-          (Array.isArray(child) && child.length === 0) ||
-          (isRecord(child) && Object.keys(child).length === 0) ||
-          child === "";
-        need(empty, `${context}: private source witnesses in ${field}.${key}`);
+      checkString(key, `${field}.<key>`);
+      if (/^(?:x-)?witness(?:es)?$/iu.test(key)) {
+        throw new Error(`${context}: private source witness key in ${field}.${key}`);
+      }
+      if (key === "visibility" || key === "x-visibility") {
+        need(
+          typeof child === "string" && child.trim() === "public",
+          `${context}: visibility must be "public" in ${field}.${key}`,
+        );
+      }
+      if (key === "x-internal") {
+        need(
+          !(child === true || (typeof child === "string" && child.trim().toLowerCase() === "true")),
+          `${context}: internal marker in ${field}.${key}`,
+        );
       }
       walk(child, `${field}.${key}`);
     }
@@ -488,7 +646,7 @@ function loadFeatureMatrixRaw(
     );
     const notes = optionalString(entry.notes ?? entry.summary ?? entry.description, `${context}.notes`) ?? "";
     const pathValue = optionalString(entry.path, `${context}.path`);
-    const gate = optionalString(entry.gate ?? entry.verification, `${context}.gate`);
+    const gateRaw = entry.gate ?? entry.verification;
     const witnessRaw = entry.witnesses ?? entry.witness;
     const witnesses = Array.isArray(witnessRaw)
       ? witnessRaw
@@ -498,11 +656,11 @@ function loadFeatureMatrixRaw(
     if (audience === "public-builder") {
       need(!pathValue, `${file}: internal source path in ${id}`);
       need(witnesses.length === 0, `${file}: private source witnesses in ${id}`);
-      need(
-        entry.visibility === undefined || String(entry.visibility).toLowerCase() !== "private",
-        `${file}: private visibility in ${id}`,
-      );
+      need(entry.visibility === undefined || String(entry.visibility).trim() === "public", `${file}: non-public visibility in ${id}`);
+      need(entry["x-visibility"] === undefined || String(entry["x-visibility"]).trim() === "public", `${file}: non-public visibility in ${id}`);
+      need(gateRaw === undefined, `${file}: verification gate is reserved for private-engineering in ${id}`);
     }
+    const gate = audience === "private-engineering" ? optionalString(gateRaw, `${context}.gate`) : undefined;
     return {
       productId,
       id,
@@ -644,7 +802,7 @@ function loadSpec(inputDir: string, productId: string, spec: SpecProfile, audien
     ...(spec.listener !== undefined ? { listener: spec.listener } : {}),
     ...(spec.contractMajor !== undefined ? { contractMajor: spec.contractMajor } : {}),
     document,
-    rawText: raw,
+    rawText: `${JSON.stringify(document, null, 2)}\n`,
     sourceFile: spec.file,
   };
   return {
@@ -660,24 +818,150 @@ function loadSpec(inputDir: string, productId: string, spec: SpecProfile, audien
   };
 }
 
+function inputFileExists(inputDir: string, relative: string): boolean {
+  if (typeof relative !== "string" || relative.trim() === "" || path.isAbsolute(relative)) return false;
+  if (/[{};\n\r]/u.test(relative)) return false;
+  const root = path.resolve(inputDir);
+  const full = path.resolve(root, relative);
+  if (!full.startsWith(root + path.sep)) return false;
+  try {
+    if (!existsSync(full) || !statSync(full).isFile()) return false;
+    const realRoot = realpathSync(root);
+    const realFull = realpathSync(full);
+    return realFull.startsWith(realRoot + path.sep);
+  } catch {
+    return false;
+  }
+}
+
+function stripCssComments(css: string): string {
+  let out = "";
+  let index = 0;
+  while (index < css.length) {
+    if (css[index] === "/" && css[index + 1] === "*") {
+      const end = css.indexOf("*/", index + 2);
+      if (end === -1) throw new Error("brand.themeCss has an unterminated comment");
+      out += " ";
+      index = end + 2;
+      continue;
+    }
+    if (css[index] === "*" && css[index + 1] === "/") {
+      throw new Error("brand.themeCss has a stray comment terminator");
+    }
+    out += css[index];
+    index += 1;
+  }
+  return out;
+}
+
+function isSafeBrandValue(value: string): boolean {
+  if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u.test(value)) return true;
+  if (value === "0") return true;
+  if (/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:px|rem|em|%)$/u.test(value)) return true;
+  const fontToken = String.raw`(?:["'][A-Za-z0-9 ._-]+["']|[A-Za-z0-9-][A-Za-z0-9 _-]*)`;
+  return new RegExp(`^${fontToken}(?:\\s*,\\s*${fontToken})*$`, "u").test(value);
+}
+
+function validateThemeCss(css: string): void {
+  need(!css.includes("\\"), "brand.themeCss must not contain CSS escapes or backslashes");
+  const stripped = stripCssComments(css);
+  need(!/@import\b/iu.test(stripped), "brand.themeCss must not import another stylesheet");
+  need(!/\burl\s*\(/iu.test(stripped), "brand.themeCss must not use url()");
+  need(!/\bimage-set\s*\(/iu.test(stripped), "brand.themeCss must not use image-set()");
+  need(!/\bexpression\s*\(/iu.test(stripped), "brand.themeCss must not use expression()");
+  need(!/data:/iu.test(stripped), "brand.themeCss must not use data: URLs");
+  need(
+    !/@(?:charset|namespace|font-face|supports|layer|scope)\b/iu.test(stripped),
+    "brand.themeCss contains an unsupported at-rule",
+  );
+  const selectorMode = String.raw`(?:light|dark|system)`;
+  const modeAttr = String.raw`\[data-brand-mode\s*=\s*(?:"${selectorMode}"|'${selectorMode}'|${selectorMode})\]`;
+  const attrPattern = new RegExp(`^${modeAttr}$`, "u");
+  const combinedPattern = new RegExp(`^:root(?:${modeAttr}|:where\\(${modeAttr}\\))$`, "u");
+  const validSelector = (selector: string): boolean =>
+    selector === ":root" || attrPattern.test(selector) || combinedPattern.test(selector);
+  let index = 0;
+  const len = stripped.length;
+  const skipWs = () => {
+    while (index < len && /\s/u.test(stripped[index]!)) index += 1;
+  };
+  const parseDeclarations = (body: string): void => {
+    for (const part of body.split(";")) {
+      const declaration = part.trim();
+      if (!declaration) continue;
+      const colon = declaration.indexOf(":");
+      need(colon > 0, "brand.themeCss must contain only custom property declarations");
+      const property = declaration.slice(0, colon).trim();
+      const value = declaration.slice(colon + 1).trim();
+      need(/^--brand-[A-Za-z0-9-]+$/u.test(property), `brand.themeCss may declare only --brand-* properties: ${property}`);
+      need(value.length > 0, `brand.themeCss has an empty value for ${property}`);
+      need(!/[{};\\<>@]|:\/\//u.test(value), `brand.themeCss has an unsafe value for ${property}`);
+      need(isSafeBrandValue(value), `brand.themeCss has an unsafe value for ${property}: ${value}`);
+    }
+  };
+  const parseBlocks = (inMedia: boolean): void => {
+    while (true) {
+      skipWs();
+      if (index >= len) break;
+      if (stripped[index] === "}") {
+        if (inMedia) break;
+        throw new Error("brand.themeCss has an unexpected closing brace");
+      }
+      const start = index;
+      while (index < len && stripped[index] !== "{" && stripped[index] !== "}" && stripped[index] !== ";") {
+        index += 1;
+      }
+      if (index >= len || stripped[index] !== "{") {
+        throw new Error("brand.themeCss contains an incomplete or unsupported rule");
+      }
+      const selector = stripped.slice(start, index).trim();
+      index += 1;
+      if (selector.startsWith("@")) {
+        need(!inMedia, "brand.themeCss must not nest at-rules");
+        need(
+          /^@media\s*\(\s*prefers-color-scheme\s*:\s*(?:dark|light)\s*\)$/iu.test(selector),
+          `brand.themeCss allows only @media (prefers-color-scheme: dark|light) blocks: ${selector}`,
+        );
+        parseBlocks(true);
+        skipWs();
+        need(stripped[index] === "}", "brand.themeCss is missing a closing brace");
+        index += 1;
+        continue;
+      }
+      need(validSelector(selector), `brand.themeCss selector is not allowed: ${selector}`);
+      const bodyStart = index;
+      while (index < len && stripped[index] !== "}") {
+        need(stripped[index] !== "{", "brand.themeCss must not nest braces");
+        index += 1;
+      }
+      need(index < len, "brand.themeCss is missing a closing brace");
+      parseDeclarations(stripped.slice(bodyStart, index));
+      index += 1;
+    }
+  };
+  parseBlocks(false);
+  skipWs();
+  need(index === len, "brand.themeCss contains trailing content");
+}
+
 function loadThemeCss(inputDir: string, brand: BrandProfile, audience: Audience): string {
   const raw = brand.themeCss?.trim();
   if (!raw) return "";
+  const isFile = /\.css$/iu.test(raw) || inputFileExists(inputDir, raw);
   let css: string;
-  if (raw.includes("{") || raw.includes("\n") || raw.includes("--brand") || raw.includes(":root")) {
-    css = raw;
-  } else {
+  if (isFile) {
     const full = resolveInside(inputDir, raw, "brand.themeCss");
     css = readFileSync(full, "utf8");
+  } else {
+    css = raw;
   }
-  need(!/@import\b/iu.test(css), "brand.themeCss must not import another stylesheet");
-  need(!/url\(\s*['"]?\s*(?:https?:)?\/\//iu.test(css), "brand.themeCss must not load an external host");
+  validateThemeCss(css);
   need(
     !/fonts\.googleapis|fonts\.gstatic|unpkg\.com|jsdelivr|cdnjs/iu.test(css),
     "brand.themeCss must not reference an external CDN",
   );
   if (audience === "public-builder") assertPublicSafe(css, "brand.themeCss");
-  return css;
+  return css.trim();
 }
 
 /** Load and validate every input for a profile before any rendering starts. */

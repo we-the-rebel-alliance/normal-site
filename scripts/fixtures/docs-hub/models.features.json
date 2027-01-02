@@ -31,7 +31,6 @@
         "getFeatures",
         "listModels"
       ],
-      "gate": "cargo test -p models-api",
       "notes": "Public feature probe and the deployment's model catalogue in the gateway's own shape."
     },
     {
@@ -45,7 +44,6 @@
       "openapi_ops": [
         "listRouterModels"
       ],
-      "gate": "cargo test -p models-api",
       "notes": "The router path serves the same catalogue and is also reachable through its compatibility alias."
     },
     {
@@ -60,7 +58,6 @@
         "listPersonalKeys",
         "getPersonalKey"
       ],
-      "gate": "cargo test -p models-api",
       "notes": "A signed-in person lists and reads keys that act as them in one workspace."
     },
     {
@@ -75,7 +72,6 @@
         "listBudgets",
         "setBudget"
       ],
-      "gate": "cargo test -p models-api",
       "notes": "Monthly workspace and member budgets with owner and administrator controls."
     },
     {
@@ -89,7 +85,6 @@
       "openapi_ops": [
         "listAdminAudit"
       ],
-      "gate": "cargo test -p models-api",
       "notes": "Every administrator change, newest first, for the calling administrator's organisation."
     },
     {
@@ -101,7 +96,6 @@
         "All"
       ],
       "openapi_ops": [],
-      "gate": "cargo test -p models-gateway",
       "notes": "Chat, Responses and Messages dialects share one gateway; this row is a placeholder for a future dialect sample."
     }
   ]

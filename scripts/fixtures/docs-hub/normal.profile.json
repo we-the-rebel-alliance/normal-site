@@ -143,7 +143,6 @@
           "id": "messagingd",
           "label": "messagingd local API",
           "file": "messaging-messagingd.openapi.json",
-          "runtimePath": "http://127.0.0.1",
           "listener": {
             "label": "Local daemon socket",
             "address": "Unix socket or Windows named pipe with HTTP/2 prior knowledge",

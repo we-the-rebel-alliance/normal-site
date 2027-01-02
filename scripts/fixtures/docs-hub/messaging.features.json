@@ -26,7 +26,6 @@
       "openapi_ops": [
         "getFeatures"
       ],
-      "gate": "cargo test -p messaging-relay",
       "notes": "Fixed-shape capability probe on the relay's own listener."
     },
     {
@@ -41,7 +40,6 @@
         "health",
         "readiness"
       ],
-      "gate": "cargo test -p messaging-relay",
       "notes": "Liveness and readiness probes for the relay process."
     },
     {
@@ -56,7 +54,6 @@
         "listAudit",
         "iceServers"
       ],
-      "gate": "cargo test -p messaging-relay",
       "notes": "Hash-chained audit reads and time-limited TURN and ICE credentials."
     },
     {
@@ -71,7 +68,6 @@
         "device.status",
         "device.bind"
       ],
-      "gate": "cargo test -p messaging-daemon",
       "notes": "The daemon's local device status and pairing calls over its socket."
     },
     {
@@ -86,7 +82,6 @@
         "task.create",
         "ask.create"
       ],
-      "gate": "cargo test -p messaging-daemon",
       "notes": "Agent task creation and out-of-band questions answered by a person."
     },
     {
@@ -100,7 +95,6 @@
       "openapi_ops": [
         "messaging:relay:1:GET:/v1/connect"
       ],
-      "gate": "cargo test -p messaging-relay",
       "notes": "The relay's frame transport at its documented path."
     }
   ]

@@ -1,15 +1,21 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  assertPublicSafe,
   buildDocsHub,
   buildSchemaNode,
   classifyOperationAuth,
   csvCell,
+  deriveContractMajor,
   extractOperations,
+  extractSecuritySchemes,
   resolvePathItem,
+  resolvePointer,
+  schemaExample,
   toCsv,
+  validateProfile,
 } from "./docs-hub.ts";
 import { buildSite } from "./build.ts";
 
@@ -49,6 +55,45 @@ function readTextFiles(dir: string): Map<string, string> {
   return map;
 }
 
+
+function parseFilterItems(html: string): Array<{ dataset: Record<string, string>; textContent: string }> {
+  const items: Array<{ dataset: Record<string, string>; textContent: string }> = [];
+  for (const match of html.matchAll(/<[^>]*\bdata-filter-item\b[^>]*>/gu)) {
+    const dataset: Record<string, string> = {};
+    for (const attr of match[0].matchAll(/([a-zA-Z0-9:_-]+)="([^"]*)"/gu)) {
+      const name = attr[1]!;
+      if (!name.startsWith("data-")) continue;
+      const key = name.slice(5).replace(/-([a-z])/gu, (_m, ch: string) => ch.toUpperCase());
+      const value = attr[2]!
+        .replaceAll("&quot;", '"')
+        .replaceAll("&#39;", "'")
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">")
+        .replaceAll("&amp;", "&");
+      dataset[key] = value;
+    }
+    items.push({ dataset, textContent: "" });
+  }
+  return items;
+}
+
+function loadFilterEngine(js: string): {
+  lowerTerm(value: unknown): string;
+  matchesItem(item: { dataset: Record<string, string>; textContent: string }, filters: Record<string, unknown>): boolean;
+  MULTI_SEP: string;
+} {
+  const instrumented = js.replace(
+    /\}\)\(\);\s*$/u,
+    '  globalThis.__docsHubFilter = { lowerTerm: lowerTerm, matchesItem: matchesItem, MULTI_SEP: MULTI_SEP };\n})();',
+  );
+  expect(instrumented).not.toBe(js);
+  const factory = new Function("document", "window", "navigator", instrumented);
+  factory(undefined, undefined, undefined);
+  const engine = (globalThis as { __docsHubFilter?: ReturnType<typeof loadFilterEngine> }).__docsHubFilter;
+  if (!engine) throw new Error("hub.js did not expose its filter engine for tests");
+  return engine;
+}
+
 function build(name: "acme" | "normal", input = fixtures): { outDir: string; files: Map<string, string>; raw: Record<string, any> } {
   const outDir = tempDir(`docs-hub-${name}-`);
   const raw = profile(name);
@@ -69,18 +114,19 @@ describe("brand-neutral docs hub", () => {
       "products/models/index.html",
       "products/artifacts/index.html",
       "products/messaging/index.html",
-      "openapi/identity-http.json",
-      "openapi/models-http.json",
-      "openapi/artifacts-http.json",
-      "openapi/artifacts-studio.json",
-      "openapi/messaging-relay.json",
-      "openapi/messaging-messagingd.json",
+      "openapi/identity/http.json",
+      "openapi/models/http.json",
+      "openapi/artifacts/http.json",
+      "openapi/artifacts/studio.json",
+      "openapi/messaging/relay.json",
+      "openapi/messaging/messagingd.json",
       "downloads/api.csv",
       "downloads/features.csv",
       "llms.txt",
       "inventory.json",
       "assets/hub.css",
       "assets/hub.js",
+      "assets/theme.js",
       "assets/brand.css",
       "assets/brand-mark.svg",
       "assets/fonts/InterVariable-Latin.woff2",
@@ -93,7 +139,7 @@ describe("brand-neutral docs hub", () => {
     const inventory = JSON.parse(acme.files.get("inventory.json")!);
     expect(inventory.schema).toBe("rebel.docs-hub-inventory/v1");
     expect(Object.keys(inventory.files).length).toBeGreaterThan(20);
-    for (const spec of ["identity-http", "models-http", "artifacts-http", "artifacts-studio", "messaging-relay", "messaging-messagingd"]) {
+    for (const spec of ["identity/http", "models/http", "artifacts/http", "artifacts/studio", "messaging/relay", "messaging/messagingd"]) {
       const specDoc = JSON.parse(acme.files.get(`openapi/${spec}.json`)!);
       expect(specDoc.openapi).toStartWith("3.1");
       expect(specDoc.paths).toBeTruthy();
@@ -199,16 +245,20 @@ describe("brand-neutral docs hub", () => {
 
     const llms = acme.files.get("llms.txt")!;
     expect(llms).toContain("# Acme Agent Cloud");
-    expect(llms).toContain("https://docs.acme.invalid/products/identity/");
+    expect(llms).toContain("Canonical: https://docs.acme.invalid/");
+    expect(llms).toContain("[Product page](products/identity/index.html)");
+    expect(llms).toContain("[OpenAPI Identity HTTP API](openapi/identity/http.json)");
+    expect(llms).toContain("[Feature matrix](matrix/index.html)");
     expect(llms).toContain("AF-F-027");
     expect(llms).not.toMatch(/itsnormal|normal|toqan|jelly/iu);
     const normalLlms = normal.files.get("llms.txt")!;
     expect(normalLlms).toContain("# Normal Docs");
-    expect(normalLlms).toContain("https://docs.itsnormal.ai/matrix/");
+    expect(normalLlms).toContain("Canonical: https://docs.itsnormal.ai/");
+    expect(normalLlms).toContain("[Feature matrix](matrix/index.html)");
   });
 
   test("proves white-label brand neutrality with zero leaks and zero external hosts", () => {
-    const forbidden = /itsnormal|normal|toqan|jelly/iu;
+    const forbidden = /itsnormal|normal|toqan|jelly|rebel-docs|cargo test/iu;
     for (const [file, content] of acme.files) {
       expect({ file, leak: forbidden.test(content) }).toEqual({ file, leak: false });
     }
@@ -326,7 +376,7 @@ describe("brand-neutral docs hub", () => {
     expect([...filesA.keys()]).toEqual([...filesB.keys()]);
     expect(filesA.get("inventory.json")).toBe(filesB.get("inventory.json"));
     expect(filesA.has("products/models/index.html")).toBe(false);
-    expect(filesA.has("openapi/messaging-relay.json")).toBe(false);
+    expect(filesA.has("openapi/messaging/relay.json")).toBe(false);
     expect(filesA.get("index.html")!).toContain("Identity");
     expect(filesA.get("index.html")!).not.toContain("Messaging");
     expect(filesA.get("llms.txt")!).toContain("IDN-F-001");
@@ -346,6 +396,10 @@ describe("brand-neutral docs hub", () => {
           expect({ file, href, exists }).toEqual({ file, href, exists: true });
         }
         expect(content).toContain('src="/assets/hub.js"');
+        expect(content).toContain('src="/assets/theme.js"');
+        expect(content).toContain("Content-Security-Policy");
+        expect(content).toContain("script-src 'self'");
+        expect(content).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/iu);
         expect(content).toContain('href="/assets/hub.css"');
         expect(content).toContain('href="/assets/brand.css"');
       }
@@ -435,5 +489,419 @@ describe("brand-neutral docs hub", () => {
     expect(files.filter((file) => /^(?:products|openapi|downloads|matrix|operations)\//u.test(file))).toEqual([]);
     expect(files.filter((file) => file.startsWith("assets/hub") || file === "assets/brand.css")).toEqual([]);
     expect(files.some((file) => file === "llms.txt")).toBe(true);
+  });
+
+  test("renders safe, scheme- and transport-aware curl templates", () => {
+    const decode = (text: string) =>
+      text.replaceAll("&#39;", "'").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+    const models = decode(acme.files.get("products/models/index.html")!);
+    expect(models).toContain("curl -X GET -g 'https://models.example.invalid/v1/features'");
+    const featureCurlAt = models.indexOf("curl -X GET -g 'https://models.example.invalid/v1/features'");
+    const featureCurl = models.slice(featureCurlAt, models.indexOf("</code>", featureCurlAt));
+    expect(featureCurl).not.toContain("Authorization: Bearer");
+    const keysCurlAt = models.indexOf("curl -X GET -g 'https://models.example.invalid/router/v1/keys/{id}'");
+    expect(keysCurlAt).toBeGreaterThan(-1);
+    expect(models.slice(keysCurlAt, models.indexOf("</code>", keysCurlAt))).toContain("Authorization: Bearer <TOKEN>");
+
+    const artifacts = decode(acme.files.get("products/artifacts/index.html")!);
+    expect(artifacts).toContain('auth: requires bearerAuth (document default)');
+    const healthAt = artifacts.indexOf("curl -X GET -g 'https://artifacts.example.invalid/v1/health'");
+    expect(healthAt).toBeGreaterThan(-1);
+    expect(artifacts.slice(healthAt, artifacts.indexOf("</code>", healthAt))).not.toContain("Authorization: Bearer");
+
+    const messaging = decode(acme.files.get("products/messaging/index.html")!);
+    const auditAt = messaging.indexOf("curl -X GET -g 'https://relay.example.invalid/v1/audit'");
+    expect(auditAt).toBeGreaterThan(-1);
+    expect(messaging.slice(auditAt, messaging.indexOf("</code>", auditAt))).toContain("Authorization: Bearer <TOKEN>");
+    const curlBlockAfter = (html: string, marker: string) => {
+      const opAt = html.indexOf(marker);
+      expect(opAt).toBeGreaterThan(-1);
+      const codeAt = html.indexOf('id="curl-', opAt);
+      expect(codeAt).toBeGreaterThan(-1);
+      return html.slice(codeAt, html.indexOf("</code>", codeAt));
+    };
+    const iceCurl = curlBlockAfter(messaging, 'id="op/messaging:relay:1:GET:/v1/ice-servers"');
+    expect(iceCurl).toContain("curl -X GET -g 'https://relay.example.invalid/v1/ice-servers'");
+    expect(iceCurl).toContain("MessagingDeviceAuth");
+    expect(iceCurl).toContain("apiKey");
+    expect(iceCurl).not.toContain("Authorization: Bearer");
+
+    const daemonCurl = curlBlockAfter(messaging, 'id="op/messaging:messagingd:1:POST:/v1/device.status"');
+    expect(daemonCurl).toContain("curl -X POST -g --unix-socket '<socket-path>' 'http://localhost/v1/device.status'");
+    expect(daemonCurl).toContain("Socket-only listener");
+    expect(daemonCurl).not.toContain("127.0.0.1");
+  });
+
+  test("validates runtimePath and rejects control characters in OpenAPI path keys", () => {
+    const badRuntime = structuredClone(acme.raw);
+    badRuntime.products[0].specs[0].runtimePath = "/v1/has space";
+    expect(() => validateProfile(badRuntime)).toThrow(/runtimePath/iu);
+    const badRuntimeUrl = structuredClone(acme.raw);
+    badRuntimeUrl.products[0].specs[0].runtimePath = "http://identity.example.invalid";
+    expect(() => validateProfile(badRuntimeUrl)).toThrow(/https/iu);
+    const badContract = structuredClone(acme.raw);
+    badContract.products[0].specs[0].contractMajor = "1.2";
+    expect(() => validateProfile(badContract)).toThrow(/contractMajor/iu);
+
+    const documentWithControl = {
+      openapi: "3.1.0",
+      info: { title: "Unsafe", version: "1.0.0" },
+      paths: { "/bad\npath": { get: { responses: { "200": { description: "ok" } } } } },
+    };
+    expect(() =>
+      extractOperations("unsafe", "http", "Unsafe API", undefined, undefined, undefined, {
+        id: "http",
+        label: "Unsafe API",
+        document: documentWithControl,
+        rawText: "",
+        sourceFile: "unsafe.json",
+      }),
+    ).toThrow(/control character/iu);
+  });
+
+  test("rejects symlinks that escape the input directory", () => {
+    const outside = tempDir("docs-hub-outside-");
+    writeFileSync(path.join(outside, "secret.openapi.json"), readFileSync(path.join(fixtures, "identity.openapi.json")));
+    const inputDir = tempDir("docs-hub-input-");
+    cpSync(fixtures, inputDir, { recursive: true });
+    symlinkSync(path.join(outside, "secret.openapi.json"), path.join(inputDir, "linked.openapi.json"));
+    const raw = structuredClone(acme.raw);
+    raw.products = raw.products.filter((product: any) => product.id === "identity");
+    raw.products[0].specs[0].file = "linked.openapi.json";
+    const outDir = path.join(tempDir("docs-hub-refuse-"), "out");
+    expect(() => buildDocsHub(raw, inputDir, outDir)).toThrow(/escapes/iu);
+    expect(existsSync(outDir)).toBe(false);
+  });
+
+  test("rejects arbitrary or obfuscated themeCss and accepts safe --brand-* overrides", () => {
+    const cases = [
+      ':root { --brand-x: url(/*x*/"https://evil.invalid/x"); }',
+      '@\\69 mport "https://evil.invalid/a.css";',
+      ':root { --brand-x: image-set("https://evil.invalid/a.png"); }',
+      "body { background: #fff; }",
+      ":root { --brand-x: expression(alert(1)); }",
+      ":root { --brand-x: data:text/css,x; }",
+      ":root { --brand-x: #fff; } body { color: red; }",
+    ];
+    for (const css of cases) {
+      const raw = structuredClone(acme.raw);
+      raw.brand.themeCss = css;
+      const out = path.join(tempDir("docs-hub-theme-"), "out");
+      expect({ css, threw: (() => { try { buildDocsHub(raw, fixtures, out); return false; } catch { return true; } })() }).toEqual({ css, threw: true });
+    }
+    const goodRaw = structuredClone(acme.raw);
+    goodRaw.brand.themeCss = ':root { --brand-radius: 6px; --brand-font: "Inter", system-ui, sans-serif; }';
+    const outGood = tempDir("docs-hub-theme-ok-");
+    buildDocsHub(goodRaw, fixtures, outGood);
+    expect(readFileSync(path.join(outGood, "assets/brand.css"), "utf8")).toContain("--brand-radius: 6px;");
+    expect(readFileSync(path.join(outGood, "assets/brand.css"), "utf8")).toContain('--brand-font: "Inter", system-ui, sans-serif;');
+
+    const inputDir = tempDir("docs-hub-theme-file-");
+    cpSync(fixtures, inputDir, { recursive: true });
+    writeFileSync(path.join(inputDir, "look--brand-theme.css"), ":root { --brand-radius: 10px; }\n");
+    const fileRaw = structuredClone(acme.raw);
+    fileRaw.brand.themeCss = "look--brand-theme.css";
+    const outFile = tempDir("docs-hub-theme-file-out-");
+    buildDocsHub(fileRaw, inputDir, outFile);
+    expect(readFileSync(path.join(outFile, "assets/brand.css"), "utf8")).toContain("--brand-radius: 10px;");
+  });
+
+  test("blocks duplicate keys, private visibility markers, gates and internal paths in public-builder", () => {
+    expect(() => assertPublicSafe("visibility: private # comment", "t")).toThrow(/visibility/iu);
+    expect(() => assertPublicSafe({ visibility: " private " }, "t")).toThrow(/visibility|public/iu);
+    expect(() => assertPublicSafe({ "x-visibility": "private" }, "t")).toThrow(/visibility/iu);
+    expect(() => assertPublicSafe({ "x-internal": true }, "t")).toThrow(/internal/iu);
+    expect(() => assertPublicSafe({ witness: ["source"] }, "t")).toThrow(/witness/iu);
+    expect(() => assertPublicSafe({ witnesses: [{ path: "src/lib.rs" }] }, "t")).toThrow(/witness/iu);
+    expect(() => assertPublicSafe("./crates/foo/src/lib.rs", "t")).toThrow(/internal source path/iu);
+    expect(() => assertPublicSafe("[crates/foo]", "t")).toThrow(/internal source path/iu);
+    expect(() => assertPublicSafe("/workspaces/foo/bar", "t")).toThrow(/local filesystem/iu);
+    expect(() => assertPublicSafe("C:\\Users\\person\\file", "t")).toThrow(/local filesystem/iu);
+    expect(() => assertPublicSafe("https://github.com/org/repo/commit/abc1234", "t")).toThrow(/witness/iu);
+    expect(() => assertPublicSafe("https://github.com/org/repo/tree/main/x", "t")).toThrow(/witness/iu);
+    expect(() => assertPublicSafe("https://raw.githubusercontent.com/org/repo/main/x", "t")).toThrow(/witness/iu);
+    expect(() => assertPublicSafe({ "crates/foo": "x" }, "t")).toThrow(/internal source path/iu);
+
+    const inputDir = tempDir("docs-hub-dup-");
+    cpSync(fixtures, inputDir, { recursive: true });
+    writeFileSync(
+      path.join(inputDir, "duplicate.openapi.json"),
+      '{"openapi":"3.1.0","openapi":"3.1.0","info":{"title":"T","version":"1.0.0"},"paths":{"/v1/x":{"get":{"responses":{"200":{"description":"ok"}}}}}}',
+    );
+    const baseProfile = structuredClone(acme.raw);
+    baseProfile.products = baseProfile.products.filter((product: any) => product.id === "identity");
+    delete baseProfile.products[0].featureMatrix;
+    delete baseProfile.products[0].capabilities;
+    delete baseProfile.products[0].conformance;
+    delete baseProfile.products[0].cookbooks;
+    const duplicateProfile = structuredClone(baseProfile);
+    duplicateProfile.products[0].specs = [{ id: "http", label: "Dup", file: "duplicate.openapi.json" }];
+    const outDup = path.join(tempDir("docs-hub-refuse-"), "out");
+    expect(() => buildDocsHub(duplicateProfile, inputDir, outDup)).toThrow(/duplicate/iu);
+    expect(existsSync(outDup)).toBe(false);
+
+    writeFileSync(
+      path.join(inputDir, "compact.openapi.json"),
+      '{"openapi":"3.1.0","info":{"title":"T","version":"1.0.0"},"paths":{"/v1/x":{"get":{"operationId":"x","responses":{"200":{"description":"ok"}}}}}}',
+    );
+    const canonicalProfile = structuredClone(baseProfile);
+    canonicalProfile.products[0].specs = [{ id: "http", label: "Compact", file: "compact.openapi.json" }];
+    const outCanonical = tempDir("docs-hub-canonical-");
+    buildDocsHub(canonicalProfile, inputDir, outCanonical);
+    const canonicalFile = readFileSync(path.join(outCanonical, "openapi/identity/http.json"), "utf8");
+    expect(canonicalFile).toBe(`${JSON.stringify(JSON.parse(canonicalFile), null, 2)}\n`);
+
+    for (const badVisibility of [" private ", "", "internal"]) {
+      const matrixFile = `bad-vis-${badVisibility.trim() || "empty"}.features.json`;
+      writeFileSync(
+        path.join(inputDir, matrixFile),
+        JSON.stringify({ schema: "x", features: [{ id: "X-1", title: "X", status: "Active", modes: ["All"], visibility: badVisibility }] }),
+      );
+      const raw = structuredClone(baseProfile);
+      raw.products[0].featureMatrix = { file: matrixFile };
+      const out = path.join(tempDir("docs-hub-refuse-"), "out");
+      expect(() => buildDocsHub(raw, inputDir, out)).toThrow(/visibility|public/iu);
+      expect(existsSync(out)).toBe(false);
+    }
+
+    writeFileSync(
+      path.join(inputDir, "gate.features.json"),
+      JSON.stringify({
+        schema: "x",
+        features: [{ id: "X-2", title: "Gate", status: "Active", modes: ["All"], gate: "cargo test -p x" }],
+      }),
+    );
+    const gateProfile = structuredClone(baseProfile);
+    gateProfile.products[0].featureMatrix = { file: "gate.features.json" };
+    const outGate = path.join(tempDir("docs-hub-refuse-"), "out");
+    expect(() => buildDocsHub(gateProfile, inputDir, outGate)).toThrow(/gate/iu);
+    expect(existsSync(outGate)).toBe(false);
+    for (const [file, content] of acme.files) {
+      expect({ file, gate: /cargo test/iu.test(content) }).toEqual({ file, gate: false });
+    }
+  });
+
+  test("hardens JSON Pointer resolution against prototype traversal and invalid array indices", () => {
+    const document = { a: [{ b: 1 }], "": "root-key", nested: { "x/y": 2 } };
+    expect(resolvePointer(document, "")).toBe(document);
+    expect(resolvePointer(document, "#/nested/x~1y")).toBe(2);
+    expect(resolvePointer(document, "#/")).toBe("root-key");
+    expect(resolvePointer(document, "#/a/0/b")).toBe(1);
+    expect(resolvePointer(document, "#/a/01/b")).toBeUndefined();
+    expect(resolvePointer(document, "#/a/-1")).toBeUndefined();
+    expect(resolvePointer(document, "#/a/1.0")).toBeUndefined();
+    expect(resolvePointer({}, "#/__proto__")).toBeUndefined();
+    expect(resolvePointer({}, "#/constructor")).toBeUndefined();
+    expect(resolvePointer({ a: {} }, "#/a/toString")).toBeUndefined();
+  });
+
+  test("bounds examples and preserves composition, multi-type and reference fidelity", () => {
+    const document: Record<string, any> = {
+      openapi: "3.1.0",
+      components: {
+        examples: { Sample: { value: { ok: true } } },
+        securitySchemes: {
+          base: { type: "http", scheme: "bearer" },
+          alias: { $ref: "#/components/securitySchemes/base" },
+        },
+        schemas: {
+          Base: { type: "object", properties: { base: { type: "string" } }, required: ["base"] },
+          Extended: {
+            type: "object",
+            allOf: [{ $ref: "#/components/schemas/Base" }],
+            required: ["own"],
+            additionalProperties: false,
+            properties: {
+              own: { type: "string" },
+              maybe: { type: ["string", "null"] },
+              multi: { type: ["string", "integer", "null"] },
+            },
+          },
+          Wide: {
+            type: "object",
+            properties: Object.fromEntries(Array.from({ length: 30 }, (_value, index) => [`p${index}`, { type: "string" }])),
+          },
+          Ex: { type: "number", exclusiveMinimum: 0 },
+          ExInt: { type: "integer", exclusiveMinimum: 0 },
+        },
+      },
+      paths: {
+        "/x": {
+          get: {
+            security: [{ alias: [] }],
+            responses: {
+              "200": {
+                description: "ok",
+                content: {
+                  "application/json": {
+                    schema: { type: "object" },
+                    examples: { sample: { $ref: "#/components/examples/Sample" } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const schemes = extractSecuritySchemes(document);
+    expect(schemes.find((scheme) => scheme.name === "alias")).toMatchObject({ type: "http", scheme: "bearer" });
+    const operations = extractOperations("p", "s", "T", undefined, undefined, undefined, {
+      id: "s",
+      label: "T",
+      document,
+      rawText: "",
+      sourceFile: "t.json",
+    });
+    expect(operations[0]?.responses[0]?.content[0]?.examples).toEqual([{ ok: true }]);
+
+    const duplicatePaths = structuredClone(document);
+    duplicatePaths.paths["/x/"] = { get: { responses: { "200": { description: "dup" } } } };
+    expect(() =>
+      extractOperations("p", "s", "T", undefined, undefined, undefined, {
+        id: "s",
+        label: "T",
+        document: duplicatePaths,
+        rawText: "",
+        sourceFile: "t.json",
+      }),
+    ).toThrow(/Duplicate canonical/iu);
+
+    const externalDoc = {
+      openapi: "3.1.0",
+      info: { title: "T", version: "1.0.0" },
+      paths: { "/x": { get: { responses: { "200": { $ref: "https://example.invalid/r.json" } } } } },
+    };
+    expect(() =>
+      extractOperations("p", "s", "T", undefined, undefined, undefined, {
+        id: "s",
+        label: "T",
+        document: externalDoc,
+        rawText: "",
+        sourceFile: "t.json",
+      }),
+    ).toThrow(/external/iu);
+
+    const extended = buildSchemaNode(document, { $ref: "#/components/schemas/Extended" });
+    expect(extended.kind).toBe("composition");
+    expect(extended.properties?.map((property) => property.name)).toContain("own");
+    expect(extended.required).toContain("own");
+    expect(extended.additionalPropertiesAllowed).toBe(false);
+    expect(extended.properties?.find((property) => property.name === "maybe")?.schema.types).toEqual(["string", "null"]);
+    expect(extended.properties?.find((property) => property.name === "multi")?.schema.types).toEqual(["string", "integer", "null"]);
+    const extendedExample = schemaExample(document, { $ref: "#/components/schemas/Extended" }) as Record<string, unknown>;
+    expect(extendedExample.base).toBe("string");
+    expect(extendedExample.own).toBe("string");
+    const wideExample = schemaExample(document, { $ref: "#/components/schemas/Wide" }) as Record<string, unknown>;
+    expect(Object.keys(wideExample).length).toBeLessThanOrEqual(16);
+    expect(schemaExample(document, { $ref: "#/components/schemas/Ex" })).toBeGreaterThan(0);
+    expect(schemaExample(document, { $ref: "#/components/schemas/ExInt" })).toBeGreaterThan(0);
+    expect(schemaExample(document, { type: "string", examples: ["chosen", "other"] })).toBe("chosen");
+    expect(() => buildSchemaNode(document, { $ref: "https://example.invalid/schema.json" })).toThrow(/external/iu);
+    expect(() => schemaExample(document, { $ref: "https://example.invalid/schema.json" })).toThrow(/external/iu);
+
+    expect(() =>
+      deriveContractMajor({ id: "s", label: "T", contractMajor: "v1", document: {}, rawText: "", sourceFile: "t.json" }),
+    ).toThrow(/contractMajor/iu);
+    const sortedDoc = { openapi: "3.1.0", info: { title: "T", version: "0.0.0" }, paths: { "/v2/a": {}, "/v1/b": {} } };
+    expect(deriveContractMajor({ id: "s", label: "T", document: sortedDoc, rawText: "", sourceFile: "t.json" })).toBe("1");
+  });
+
+  test("filters operations and features through the real hub.js matching logic", () => {
+    const engine = loadFilterEngine(acme.files.get("assets/hub.js")!);
+    const count = (items: Array<{ dataset: Record<string, string>; textContent: string }>, filters: Record<string, unknown>) =>
+      items.filter((item) => engine.matchesItem(item, filters)).length;
+    const operations = parseFilterItems(acme.files.get("operations/index.html")!);
+    expect(operations.length).toBe(58);
+    expect(count(operations, { method: "GET" })).toBe(36);
+    expect(count(operations, { method: "get" })).toBe(36);
+    expect(count(operations, { tag: "Models" })).toBe(3);
+    expect(count(operations, { tag: "Personal keys" })).toBe(8);
+    expect(count(operations, { tag: "personal keys" })).toBe(8);
+    const features = parseFilterItems(acme.files.get("matrix/index.html")!);
+    expect(features.length).toBe(25);
+    expect(count(features, { status: "Active" })).toBe(24);
+    expect(count(features, { mode: "Local" })).toBe(4);
+    expect(acme.files.get("matrix/index.html")!).toContain("Local\u001fOne-Server");
+    expect(acme.files.get("operations/index.html")!).toContain("Personal keys");
+
+    const messaging = acme.files.get("products/messaging/index.html")!;
+    const relayStart = messaging.indexOf('data-filter-scope="ops-messaging-relay"');
+    const daemonStart = messaging.indexOf('data-filter-scope="ops-messaging-messagingd"');
+    expect(relayStart).toBeGreaterThan(-1);
+    expect(daemonStart).toBeGreaterThan(relayStart);
+    const relayScope = messaging.slice(relayStart, messaging.indexOf('data-spec="messagingd"', relayStart));
+    expect(relayScope).toContain('<option value="GET">GET</option>');
+    expect(relayScope).not.toContain('<option value="POST">POST</option>');
+    const daemonScope = messaging.slice(daemonStart);
+    expect(daemonScope).toContain('<option value="POST">POST</option>');
+    expect(daemonScope).not.toContain('<option value="GET">GET</option>');
+    expect(daemonScope).toContain('<option value="agent">agent</option>');
+  });
+
+  test("keeps theme fallback readable when localStorage throws", () => {
+    const js = acme.files.get("assets/hub.js")!;
+    const labels: string[] = [];
+    const button = {
+      querySelector: () => ({ set textContent(value: string) { labels.push(value); } }),
+      addEventListener: () => {},
+    };
+    const documentStub = {
+      readyState: "complete",
+      documentElement: { dataset: { brandMode: "dark" } },
+      querySelectorAll: (selector: string) => (selector === "[data-theme-toggle]" ? [button] : []),
+      getElementById: () => null,
+      addEventListener: () => {},
+    };
+    const windowStub = {
+      setTimeout: () => 0,
+      addEventListener: () => {},
+      location: { hash: "", origin: "https://docs.acme.invalid", pathname: "/" },
+      history: {},
+    };
+    const storageStub = {
+      getItem() { throw new Error("blocked"); },
+      setItem() { throw new Error("blocked"); },
+      removeItem() { throw new Error("blocked"); },
+    };
+    const factory = new Function("document", "window", "localStorage", "navigator", js);
+    factory(documentStub, windowStub, storageStub, {});
+    expect(labels).toContain("Dark");
+    expect(documentStub.documentElement.dataset.brandMode).toBe("dark");
+  });
+
+  test("keeps llms.txt links relative and present, with strict CSP and strengthened CSV and axis wording", () => {
+    for (const site of [acme, normal]) {
+      const llms = site.files.get("llms.txt")!;
+      const links = [...llms.matchAll(/\[[^\]]*\]\(([^)]+)\)/gu)].map((match) => match[1]!);
+      expect(links.length).toBeGreaterThan(5);
+      for (const link of links) {
+        expect(link).not.toMatch(/^[a-z][a-z0-9+.-]*:/iu);
+        expect(link).not.toMatch(/^\/\//u);
+        expect({ link, exists: existsSync(path.join(site.outDir, link)) }).toEqual({ link, exists: true });
+      }
+      const index = site.files.get("index.html")!;
+      expect(index).toContain("Content-Security-Policy");
+      expect(index).toContain("script-src 'self'");
+      expect(index).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/iu);
+      expect(site.files.get("assets/theme.js")).toContain("docs-hub-theme");
+      for (const [file, content] of site.files) {
+        expect({ file, inline: /<script(?![^>]*\bsrc=)[^>]*>/iu.test(content) }).toEqual({ file, inline: false });
+        expect({ file, leak: /rebel-docs/iu.test(content) }).toEqual({ file, leak: false });
+        expect({ file, brick: /\bbrick\b/iu.test(content) }).toEqual({ file, brick: false });
+      }
+    }
+    expect(csvCell("\t=1+1")).toBe("\"'\t=1+1\"");
+    expect(csvCell("\x1f|cmd").startsWith("'")).toBe(true);
+    expect(csvCell("\u0000=SUM(A1)").startsWith("'")).toBe(true);
+    expect(csvCell("a\tb")).toBe('"a\tb"');
+    const artifacts = acme.files.get("products/artifacts/index.html")!;
+    expect(artifacts).toContain("Request schema");
+    expect(artifacts).toContain("Response schema");
+    expect(artifacts).not.toContain("Request and response schema");
+    const matrix = acme.files.get("matrix/index.html")!;
+    for (const phrase of ["Code lifecycle", "Verification/proof", "Release availability", "Runtime/modes"]) {
+      expect(matrix).toContain(phrase);
+    }
   });
 });

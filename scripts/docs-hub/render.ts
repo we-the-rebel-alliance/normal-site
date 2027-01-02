@@ -24,6 +24,7 @@ import type {
 } from "./profile.ts";
 
 export const ROOT = path.resolve(import.meta.dir, "..", "..");
+const MULTI_SEP = "\u001f";
 
 export function escapeHtml(value: unknown): string {
   return String(value ?? "")
@@ -156,7 +157,10 @@ function renderSecuritySchemes(loaded: LoadedSpec, policyAuth?: string): string 
   if (loaded.securitySchemes.length > 0) {
     lines.push('<ul class="scheme-list">');
     for (const scheme of loaded.securitySchemes) {
-      const detail = [scheme.type, scheme.scheme, scheme.bearerFormat].filter(Boolean).join(" ");
+      const apiKeyDetail = scheme.apiKeyName
+        ? `${scheme.apiKeyIn ?? "header"} ${scheme.apiKeyName}`
+        : undefined;
+      const detail = [scheme.type, scheme.scheme, scheme.bearerFormat, apiKeyDetail].filter(Boolean).join(" ");
       lines.push(
         `<li><code>${escapeHtml(scheme.name)}</code>${detail ? ` <span class="badge">${escapeHtml(detail)}</span>` : ""}${scheme.description ? `<p>${escapeHtml(scheme.description)}</p>` : ""}</li>`,
       );
@@ -165,14 +169,16 @@ function renderSecuritySchemes(loaded: LoadedSpec, policyAuth?: string): string 
   }
   if (!loaded.declaresSecurity && !loaded.declaresSecuritySchemes) {
     lines.push(
-      '<p class="notice notice-warn">This OpenAPI document omits security blocks. Operations without an explicit security block are labelled <code>auth: unspecified in spec</code>.</p>',
+      '<p class="notice notice-warn">This OpenAPI document omits security blocks from the document and operations. Operations without an explicit security block are labelled <code>auth: unspecified in spec</code>.</p>',
     );
   } else if (!loaded.declaresSecurity) {
     lines.push(
-      '<p class="notice">This OpenAPI document defines security schemes without a document-level security block. Each operation states the security it declares.</p>',
+      '<p class="notice">This OpenAPI document defines security schemes without a document-level security block. Each operation states the security it declares; operations that omit their own security block remain labelled <code>auth: unspecified in spec</code>.</p>',
     );
   } else {
-    lines.push('<p class="notice">The document declares a top-level security block. Operation rows state the active requirement.</p>');
+    lines.push(
+      '<p class="notice">The document declares a top-level security block. Operations that omit their own security block inherit that document default; operations with an empty security block declare <code>auth: none declared</code>.</p>',
+    );
   }
   if (policyAuth) {
     lines.push(`<p class="notice">Listener policy auth: <code>${escapeHtml(policyAuth)}</code></p>`);
@@ -193,8 +199,11 @@ function policyAuthFor(listener: unknown, listenerPolicy: unknown): string | und
 function renderTypeBits(node: SchemaNode): string {
   const bits: string[] = [];
   if (node.refName) bits.push(`<span class="schema-ref">${escapeHtml(node.refName)}</span>`);
-  if (node.type) bits.push(`<span class="badge">${escapeHtml(node.type)}${node.nullable ? " or null" : ""}</span>`);
-  else if (node.nullable) bits.push('<span class="badge">nullable</span>');
+  if (node.types && node.types.length > 0) {
+    bits.push(`<span class="badge">${escapeHtml(node.types.join(" | "))}</span>`);
+  } else if (node.type) {
+    bits.push(`<span class="badge">${escapeHtml(node.type)}${node.nullable ? " or null" : ""}</span>`);
+  } else if (node.nullable) bits.push('<span class="badge">nullable</span>');
   if (node.format) bits.push(`<span class="badge">${escapeHtml(node.format)}</span>`);
   if (node.constValue !== undefined) bits.push(`<code>const ${escapeHtml(JSON.stringify(node.constValue))}</code>`);
   if (node.enumValues && node.enumValues.length > 0) {
@@ -227,9 +236,13 @@ function renderSchemaNodeHtml(node: SchemaNode, depth = 0): string {
       }
       return `<div class="schema-prop"><div class="schema-prop-line">${label} ${renderSchemaNodeHtml(child, depth + 1)}</div></div>`;
     });
-    const additional = node.additionalProperties
-      ? `<p class="schema-desc">Additional properties: ${renderSchemaNodeHtml(node.additionalProperties, depth + 1)}</p>`
-      : "";
+    const additional = node.additionalPropertiesAllowed === false
+      ? '<p class="schema-desc">Additional properties: not allowed</p>'
+      : node.additionalProperties
+        ? `<p class="schema-desc">Additional properties: ${renderSchemaNodeHtml(node.additionalProperties, depth + 1)}</p>`
+        : node.additionalPropertiesAllowed === true
+          ? '<p class="schema-desc">Additional properties: allowed</p>'
+          : "";
     return `${head}<div class="schema-children">${rows.join("")}${additional}</div>`;
   }
   if (node.kind === "array" && node.items) {
@@ -241,10 +254,29 @@ function renderSchemaNodeHtml(node: SchemaNode, depth = 0): string {
       const items = alternative.schemas.map((schema) => `<div class="schema-prop">${renderSchemaNodeHtml(schema, depth + 1)}</div>`).join("");
       return `<div class="schema-composition"><span class="badge">${title}</span>${items}</div>`;
     });
-    return `${head}${blocks.join("")}`;
+    const siblingRows = (node.properties ?? []).map((property) => {
+      const label = `<code>${escapeHtml(property.name)}</code>${property.required ? ' <span class="badge badge-req">required</span>' : ""}`;
+      return `<div class="schema-prop"><div class="schema-prop-line">${label} ${renderSchemaNodeHtml(property.schema, depth + 1)}</div></div>`;
+    });
+    const siblingAdditional = node.additionalPropertiesAllowed === false
+      ? '<p class="schema-desc">Additional properties: not allowed</p>'
+      : node.additionalProperties
+        ? `<p class="schema-desc">Additional properties: ${renderSchemaNodeHtml(node.additionalProperties, depth + 1)}</p>`
+        : "";
+    const siblings = siblingRows.length || siblingAdditional
+      ? `<div class="schema-children">${siblingRows.join("")}${siblingAdditional}</div>`
+      : "";
+    return `${head}${blocks.join("")}${siblings}`;
   }
-  if (node.additionalProperties) {
-    return `${head}<div class="schema-children"><div class="schema-prop"><span class="muted">additional properties</span> ${renderSchemaNodeHtml(node.additionalProperties, depth + 1)}</div></div>`;
+  if (node.additionalProperties || node.additionalPropertiesAllowed !== undefined) {
+    const detail = node.additionalPropertiesAllowed === false
+      ? "not allowed"
+      : node.additionalPropertiesAllowed === true && !node.additionalProperties
+        ? "allowed"
+        : node.additionalProperties
+          ? renderSchemaNodeHtml(node.additionalProperties, depth + 1)
+          : "";
+    return `${head}<div class="schema-children"><div class="schema-prop"><span class="muted">additional properties</span> ${detail}</div></div>`;
   }
   return head || '<span class="muted">any</span>';
 }
@@ -258,11 +290,12 @@ function renderMediaContent(
   document: Record<string, unknown>,
   content: readonly MediaContent[],
   idPrefix: string,
+  schemaLabel: string,
 ): string {
   if (content.length === 0) return "";
   return content
     .map((media, index) => {
-      const schemaHtml = media.schema !== undefined ? `<details class="schema-block" open><summary>Request and response schema (${escapeHtml(media.mediaType)})</summary>${renderSchemaTree(document, media.schema)}</details>` : "";
+      const schemaHtml = media.schema !== undefined ? `<details class="schema-block" open><summary>${escapeHtml(schemaLabel)} (${escapeHtml(media.mediaType)})</summary>${renderSchemaTree(document, media.schema)}</details>` : "";
       let example = media.example;
       if (example === undefined && media.examples.length > 0) example = media.examples[0];
       if (example === undefined && media.schema !== undefined) example = schemaExample(document, media.schema);
@@ -284,20 +317,89 @@ function typeLabel(schema: unknown): string {
   return "value";
 }
 
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function listenerText(listener: unknown): string {
+  if (listener === undefined) return "";
+  if (typeof listener === "string") return listener;
+  try {
+    return JSON.stringify(listener);
+  } catch {
+    return String(listener);
+  }
+}
+
+function isSocketTransport(operation: Operation): boolean {
+  const text = listenerText(operation.listener);
+  if (!/(?:unix[\s_-]*socket|named[\s_-]*pipe|\bipc\b|\.sock\b)/iu.test(text)) return false;
+  const baseRaw = operation.runtimePath?.trim();
+  if (!baseRaw || !/^https?:\/\//iu.test(baseRaw)) return true;
+  try {
+    const url = new URL(baseRaw);
+    return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1";
+  } catch {
+    return true;
+  }
+}
+
+function describeScheme(scheme: {
+  readonly type: string;
+  readonly scheme: string;
+  readonly bearerFormat?: string;
+  readonly apiKeyIn?: string;
+  readonly apiKeyName?: string;
+}): string {
+  const parts: string[] = [];
+  if (scheme.type) parts.push(scheme.type);
+  if (scheme.scheme) parts.push(scheme.scheme);
+  if (scheme.bearerFormat) parts.push(scheme.bearerFormat);
+  if (scheme.apiKeyName) parts.push(`${scheme.apiKeyIn ?? "header"} ${scheme.apiKeyName}`);
+  return parts.join(" ").trim() || "custom";
+}
+
 function curlTemplate(operation: Operation): string {
   const baseRaw = operation.runtimePath?.trim();
-  let base = "https://api.example.invalid";
-  if (baseRaw && /^https?:\/\//iu.test(baseRaw)) base = baseRaw.replace(/\/+$/u, "");
-  else if (baseRaw && baseRaw.startsWith("/")) base = `https://api.example.invalid${baseRaw.replace(/\/+$/u, "")}`;
-  const url = `${base}${operation.path}`;
-  const parts: string[] = [`curl -X ${operation.method} "${url}"`, '  -H "Accept: application/json"'];
-  if (
-    operation.auth.kind === "declared" ||
-    operation.auth.kind === "optional" ||
-    operation.auth.schemes.length > 0 ||
-    /bearer/iu.test(operation.auth.label)
-  ) {
-    parts.push('  -H "Authorization: Bearer <token>"');
+  const commands: string[] = [];
+  const comments: string[] = [];
+  let url: string;
+  if (isSocketTransport(operation)) {
+    url = `http://localhost${operation.path}`;
+    comments.push("# Socket-only listener: connect over the local Unix socket or named pipe (--unix-socket shown).");
+    commands.push(`curl -X ${operation.method} -g --unix-socket '<socket-path>' ${shellQuote(url)}`);
+  } else {
+    let base = "https://api.example.invalid";
+    if (baseRaw && /^https?:\/\//iu.test(baseRaw)) base = baseRaw.replace(/\/+$/u, "");
+    else if (baseRaw && baseRaw.startsWith("/")) base = `https://api.example.invalid${baseRaw.replace(/\/+$/u, "")}`;
+    url = `${base}${operation.path}`;
+    commands.push(`curl -X ${operation.method} -g ${shellQuote(url)}`);
+  }
+  commands.push('  -H "Accept: application/json"');
+  const schemeNames = operation.auth.schemes ?? [];
+  const schemeDefs = new Map(operation.securitySchemes.map((scheme) => [scheme.name, scheme]));
+  const bearerSchemes = schemeNames.filter((name) => {
+    const scheme = schemeDefs.get(name);
+    return scheme !== undefined && scheme.type.toLowerCase() === "http" && scheme.scheme.toLowerCase() === "bearer";
+  });
+  if (bearerSchemes.length > 0) {
+    commands.push('  -H "Authorization: Bearer <TOKEN>"');
+    for (const name of schemeNames) {
+      if (bearerSchemes.includes(name)) continue;
+      const scheme = schemeDefs.get(name);
+      if (scheme) comments.push(`# alternative auth: ${name} (${describeScheme(scheme)})`);
+    }
+  } else if (schemeNames.length > 0) {
+    for (const name of schemeNames) {
+      const scheme = schemeDefs.get(name);
+      comments.push(
+        scheme
+          ? `# auth: ${name} (${describeScheme(scheme)}); add credentials for this scheme`
+          : `# auth: ${name} (scheme not declared in the document)`,
+      );
+    }
+  } else if (operation.auth.kind === "policy" && operation.auth.policyAuth) {
+    comments.push(`# auth: listener policy (${operation.auth.policyAuth}); add credentials as required`);
   }
   const bodyMedia = operation.requestBody?.content.find((media) => /json/iu.test(media.mediaType));
   if (bodyMedia) {
@@ -309,11 +411,10 @@ function curlTemplate(operation: Operation): string {
     }
     if (example === undefined) example = {};
     const json = JSON.stringify(example);
-    const quoted = `'${json.replaceAll("'", "'\\''")}'`;
-    parts.push('  -H "Content-Type: application/json"');
-    parts.push(`  --data ${quoted}`);
+    commands.push('  -H "Content-Type: application/json"');
+    commands.push(`  --data ${shellQuote(json)}`);
   }
-  return parts.join(" \\\n");
+  return [...comments, commands.join(" \\\n")].join("\n");
 }
 
 const operationDocumentCache = new WeakMap<Operation, Record<string, unknown>>();
@@ -350,13 +451,13 @@ function renderOperation(
         .join("")}</tbody></table></div>`
     : "";
   const request = operation.requestBody
-    ? `<div class="op-section"><h3>Request body${operation.requestBody.required ? " (required)" : ""}</h3>${operation.requestBody.description ? `<p>${escapeHtml(operation.requestBody.description)}</p>` : ""}${renderMediaContent(document, operation.requestBody.content, `req-${urlIndex}`)}</div>`
+    ? `<div class="op-section"><h3>Request body${operation.requestBody.required ? " (required)" : ""}</h3>${operation.requestBody.description ? `<p>${escapeHtml(operation.requestBody.description)}</p>` : ""}${renderMediaContent(document, operation.requestBody.content, `req-${urlIndex}`, "Request schema")}</div>`
     : "";
   const responses = operation.responses.length
     ? `<div class="op-section"><h3>Responses</h3>${operation.responses
         .map(
           (response) =>
-            `<div class="response-entry"><div class="response-head"><span class="badge">${escapeHtml(response.status)}</span> ${escapeHtml(response.description)}</div>${renderMediaContent(document, response.content, `res-${urlIndex}-${slug(response.status)}`)}</div>`,
+            `<div class="response-entry"><div class="response-head"><span class="badge">${escapeHtml(response.status)}</span> ${escapeHtml(response.description)}</div>${renderMediaContent(document, response.content, `res-${urlIndex}-${slug(response.status)}`, "Response schema")}</div>`,
         )
         .join("")}</div>`
     : "";
@@ -372,7 +473,7 @@ function renderOperation(
   const alias = operation.aliasOf
     ? `<p class="notice">Path Item alias of <code>${escapeHtml(operation.aliasOf)}</code>. The canonical key uses this effective path.</p>`
     : "";
-  return `<details class="op" id="op/${escapeHtml(key)}" data-op-key="${escapeHtml(key)}" data-filter-item data-op-row data-product="${escapeHtml(productId)}" data-method="${escapeHtml(operation.method)}" data-tag="${escapeHtml(operation.tag)}" data-tags="${escapeHtml(operation.tags.join(" "))}" data-auth="${escapeHtml(operation.auth.kind)}" data-search="${escapeHtml(search)}">
+  return `<details class="op" id="op/${escapeHtml(key)}" data-op-key="${escapeHtml(key)}" data-filter-item data-op-row data-product="${escapeHtml(productId)}" data-method="${escapeHtml(operation.method)}" data-tag="${escapeHtml(operation.tag)}" data-tags="${escapeHtml((operation.tags.length ? operation.tags : [operation.tag]).join(MULTI_SEP))}" data-auth="${escapeHtml(operation.auth.kind)}" data-search="${escapeHtml(search)}">
   <summary class="op-summary">
     <span class="method method-${operation.method.toLowerCase()}">${escapeHtml(operation.method)}</span>
     <code class="op-path">${escapeHtml(operation.path)}</code>
@@ -405,9 +506,9 @@ function renderOperation(
 </details>`;
 }
 
-function featureVerificationHtml(feature: FeatureRow): string {
+function featureVerificationHtml(feature: FeatureRow, showGate: boolean): string {
   const parts: string[] = [];
-  if (feature.gate) parts.push(`<code class="gate">${escapeHtml(feature.gate)}</code>`);
+  if (showGate && feature.gate) parts.push(`<code class="gate">${escapeHtml(feature.gate)}</code>`);
   if (feature.witnesses.length > 0) {
     const items = feature.witnesses
       .map((witness) => {
@@ -443,6 +544,7 @@ function renderFeatureRows(
   productNames: ReadonlyMap<string, string>,
   anchorFor: (productId: string, featureId: string) => string,
   linkProduct: boolean,
+  showGate: boolean,
 ): string {
   return rows
     .map(({ feature, operations, unresolved }) => {
@@ -457,7 +559,7 @@ function renderFeatureRows(
         feature.status,
         feature.modes.join(" "),
         feature.notes,
-        feature.gate ?? "",
+        showGate ? feature.gate ?? "" : "",
         operations.map((operation) => `${operation.method} ${operation.path} ${operation.canonicalKey}`).join(" "),
         unresolved.join(" "),
       ]
@@ -477,13 +579,13 @@ function renderFeatureRows(
       const productCell = linkProduct
         ? `<a href="/products/${escapeHtml(feature.productId)}/">${escapeHtml(productName)}</a>`
         : escapeHtml(productName);
-      return `<tr id="${escapeHtml(anchorFor(feature.productId, feature.id))}" class="feature-row" data-filter-item data-feature-row data-product="${escapeHtml(feature.productId)}" data-status="${escapeHtml(feature.status)}" data-modes="${escapeHtml(feature.modes.join(" "))}" data-domain="${escapeHtml(feature.domain)}" data-search="${escapeHtml(search)}">
+      return `<tr id="${escapeHtml(anchorFor(feature.productId, feature.id))}" class="feature-row" data-filter-item data-feature-row data-product="${escapeHtml(feature.productId)}" data-status="${escapeHtml(feature.status)}" data-modes="${escapeHtml(feature.modes.join(MULTI_SEP))}" data-domain="${escapeHtml(feature.domain)}" data-search="${escapeHtml(search)}">
   <td class="col-product">${productCell}<div class="feature-id">${escapeHtml(feature.id)}</div></td>
   <td class="col-feature"><div class="feature-title">${escapeHtml(feature.title)}</div><div class="feature-domain">${escapeHtml(feature.domainTitle)}</div>${feature.notes ? `<p class="feature-notes">${escapeHtml(feature.notes)}</p>` : ""}${featureLifecycleExtras(feature)}</td>
   <td data-axis="status"><span class="badge status-${slug(feature.status)}">${escapeHtml(feature.status)}</span></td>
   <td data-axis="modes">${feature.modes.map((mode) => `<span class="badge">${escapeHtml(mode)}</span>`).join(" ")}</td>
   <td data-axis="contract">${apiLinks}${unresolvedHtml}</td>
-  <td data-axis="verification">${featureVerificationHtml(feature)}</td>
+  <td data-axis="verification">${featureVerificationHtml(feature, showGate)}</td>
 </tr>`;
     })
     .join("\n");
@@ -572,12 +674,13 @@ function renderShell(site: LoadedSite, page: { title: string; description: strin
   <link rel="canonical" href="${escapeHtml(canonical)}">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="${escapeHtml(brand.accentHex)}">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <link rel="icon" type="image/svg+xml" href="/assets/brand-mark.svg">
   <link rel="preload" href="/assets/fonts/InterVariable-Latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/OpenMono-Regular-Latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/hub.css">
   <link rel="stylesheet" href="/assets/brand.css">
-  <script>(function(){try{var t=localStorage.getItem("rebel-docs-theme");if(t==="light"||t==="dark"){document.documentElement.dataset.brandMode=t;}}catch(e){}})();</script>
+  <script src="/assets/theme.js"></script>
   <script src="/assets/hub.js" defer></script>
 </head>
 <body>
@@ -671,7 +774,7 @@ function renderHome(site: LoadedSite): string {
   </div>
 </section>
 <section class="section">
-  <div class="section-head"><h2>Services</h2><p>Each brick is selected from the profile, with its own OpenAPI documents, listeners and feature rows.</p></div>
+  <div class="section-head"><h2>Services</h2><p>Each service is selected from the profile, with its own OpenAPI documents, listeners and feature rows.</p></div>
   <div class="product-grid">
 ${productCards}
   </div>
@@ -679,7 +782,7 @@ ${productCards}
 <section class="section">
   <div class="section-head"><h2>Downloads</h2><p>Canonical documents and formula-safe exports.</p></div>
   <ul class="download-links">
-    ${site.products.flatMap((product) => product.specs.map((spec) => `<li><a href="/openapi/${escapeHtml(product.profile.id)}-${escapeHtml(spec.spec.id)}.json">openapi/${escapeHtml(product.profile.id)}-${escapeHtml(spec.spec.id)}.json</a> <span class="muted">${escapeHtml(spec.spec.label)}</span></li>`)).join("\n    ")}
+    ${site.products.flatMap((product) => product.specs.map((spec) => `<li><a href="/openapi/${escapeHtml(product.profile.id)}/${escapeHtml(spec.spec.id)}.json">openapi/${escapeHtml(product.profile.id)}/${escapeHtml(spec.spec.id)}.json</a> <span class="muted">${escapeHtml(spec.spec.label)}</span></li>`)).join("\n    ")}
     <li><a href="/downloads/api.csv">downloads/api.csv</a> <span class="muted">Operation inventory</span></li>
     <li><a href="/downloads/features.csv">downloads/features.csv</a> <span class="muted">Feature matrix</span></li>
     <li><a href="/llms.txt">llms.txt</a> <span class="muted">Curated agent index</span></li>
@@ -687,10 +790,14 @@ ${productCards}
 </section>`;
 }
 
+function operationTagList(operation: Operation): readonly string[] {
+  return operation.tags.length > 0 ? operation.tags : [operation.tag];
+}
+
 function renderOperationsPage(site: LoadedSite): string {
   const products = site.products.map((product) => ({ id: product.profile.id, name: product.profile.name }));
   const methods = [...new Set(site.operations.map((operation) => operation.method))].sort();
-  const tags = [...new Set(site.operations.map((operation) => operation.tag))].sort();
+  const tags = [...new Set(site.operations.flatMap((operation) => operationTagList(operation)))].sort();
   const authKinds = [...new Set(site.operations.map((operation) => operation.auth.kind))].sort();
   const rows = site.operations
     .map((operation) => {
@@ -711,7 +818,7 @@ function renderOperationsPage(site: LoadedSite): string {
       ]
         .join(" ")
         .toLowerCase();
-      return `<li class="op-row" data-filter-item data-op-row data-product="${escapeHtml(operation.productId)}" data-method="${escapeHtml(operation.method)}" data-tag="${escapeHtml(operation.tag)}" data-auth="${escapeHtml(operation.auth.kind)}" data-search="${escapeHtml(search)}">
+      return `<li class="op-row" data-filter-item data-op-row data-product="${escapeHtml(operation.productId)}" data-method="${escapeHtml(operation.method)}" data-tag="${escapeHtml(operation.tag)}" data-tags="${escapeHtml(operationTagList(operation).join(MULTI_SEP))}" data-auth="${escapeHtml(operation.auth.kind)}" data-search="${escapeHtml(search)}">
   <a class="op-row-link" href="/products/${escapeHtml(operation.productId)}/#op/${escapeHtml(operation.canonicalKey)}">
     <span class="method method-${operation.method.toLowerCase()}">${escapeHtml(operation.method)}</span>
     <code class="op-path">${escapeHtml(operation.path)}</code>
@@ -768,24 +875,25 @@ function renderMatrixPage(site: LoadedSite): string {
     domains,
     countText: plural(features.length, "feature"),
   });
+  const showGate = site.profile.audience === "private-engineering";
   const body = `<section class="page-head">
-  <p class="eyebrow">Cross-brick inventory</p>
+  <p class="eyebrow">Cross-service inventory</p>
   <h1>Feature matrix</h1>
-  <p class="lead">One row per feature with the 4-Axis status model: lifecycle status, deployment modes, API contract links and verification evidence.</p>
+  <p class="lead">One row per feature with four independent axes: Code lifecycle, Verification/proof, Release availability and Runtime/modes.</p>
   <ul class="axis-legend">
-    <li data-axis="status"><strong>Lifecycle status</strong>: Active, Experimental, Deprecated or Removed.</li>
-    <li data-axis="modes"><strong>Deployment modes</strong>: All, Local, One-Server or Cloud.</li>
-    <li data-axis="contract"><strong>API contract</strong>: linked OpenAPI operations by canonical key or operationId.</li>
-    <li data-axis="verification"><strong>Verification</strong>: published gate and witness count when the profile allows it.</li>
+    <li data-axis="status"><strong>Code lifecycle</strong>: Active, Experimental, Deprecated or Removed.</li>
+    <li data-axis="modes"><strong>Runtime/modes</strong>: All, Local, One-Server or Cloud.</li>
+    <li data-axis="contract"><strong>Release availability</strong>: release version and linked OpenAPI operations by canonical key or operationId.</li>
+    <li data-axis="verification"><strong>Verification/proof</strong>: published gate and witness count when the profile allows it.</li>
   </ul>
 </section>
 <div data-filter-scope="features">
 ${filter}
 <div class="table-wrap">
 <table class="data-table feature-table">
-  <thead><tr><th>Service</th><th>Feature</th><th>Status</th><th>Modes</th><th>API contract</th><th>Verification</th></tr></thead>
+  <thead><tr><th>Service</th><th>Feature</th><th>Code lifecycle</th><th>Runtime/modes</th><th>Release availability / API contract</th><th>Verification/proof</th></tr></thead>
   <tbody data-filter-list="features">
-${renderFeatureRows(features, productNames, (productId, featureId) => `feature/${productId}/${featureId}`, true)}
+${renderFeatureRows(features, productNames, (productId, featureId) => `feature/${productId}/${featureId}`, true, showGate)}
   </tbody>
 </table>
 </div>
@@ -853,22 +961,23 @@ function renderProductPage(site: LoadedSite, product: LoadedProduct): string {
       featuresByOp.set(operation.canonicalKey, list);
     }
   }
-  const methods = [...new Set(product.operations.map((operation) => operation.method))].sort();
-  const tags = [...new Set(product.operations.map((operation) => operation.tag))].sort();
-  const authKinds = [...new Set(product.operations.map((operation) => operation.auth.kind))].sort();
+  const showGate = site.profile.audience === "private-engineering";
   let urlIndex = 0;
   const specSections = product.specs
     .map((loaded) => {
       const spec = loaded.spec;
       const operations = product.operations.filter((operation) => operation.surface === spec.id);
+      const specMethods = [...new Set(operations.map((operation) => operation.method))].sort();
+      const specTags = [...new Set(operations.flatMap((operation) => operationTagList(operation)))].sort();
+      const specAuthKinds = [...new Set(operations.map((operation) => operation.auth.kind))].sort();
       const operationHtml = operations
         .map((operation) => renderOperation(operation, spec.document, urlIndex++, featuresByOp.get(operation.canonicalKey) ?? [], product.profile.id))
         .join("\n");
       const opFilter = renderFilterScope(`ops-${product.profile.id}-${spec.id}`, {
         searchLabel: "Search operations",
-        methods,
-        tags,
-        authKinds,
+        methods: specMethods,
+        tags: specTags,
+        authKinds: specAuthKinds,
         countText: plural(operations.length, "operation"),
       });
       return `<section class="spec-card" data-spec="${escapeHtml(spec.id)}">
@@ -878,7 +987,7 @@ function renderProductPage(site: LoadedSite, product: LoadedProduct): string {
       <h2>${escapeHtml(spec.label)}</h2>
       <p class="spec-meta"><span class="badge">surface: ${escapeHtml(spec.id)}</span> <span class="badge">contract major: ${escapeHtml(operations[0]?.contractMajor ?? "1")}</span>${spec.runtimePath ? ` <span class="badge">runtime: <code>${escapeHtml(spec.runtimePath)}</code></span>` : ""}</p>
     </div>
-    <a class="button button-secondary" href="/openapi/${escapeHtml(product.profile.id)}-${escapeHtml(spec.id)}.json" download>Download OpenAPI</a>
+    <a class="button button-secondary" href="/openapi/${escapeHtml(product.profile.id)}/${escapeHtml(spec.id)}.json" download>Download OpenAPI</a>
   </div>
   ${renderSpecListener(loaded)}
   <div class="spec-security"><h3>Authentication and security schemes</h3>${renderSecuritySchemes(loaded, policyAuthFor(loaded.listener, product.profile.listenerPolicy))}</div>
@@ -907,13 +1016,13 @@ ${operationHtml}
           countText: plural(rows.length, "feature"),
         });
         return `<section class="section" id="features">
-  <div class="section-head"><h2>Feature matrix</h2><p>Rows selected for this brick, linked to their OpenAPI operations and published on the cross-service <a href="/matrix/">feature matrix</a>.</p></div>
+  <div class="section-head"><h2>Feature matrix</h2><p>Rows selected for this service, linked to their OpenAPI operations and published on the cross-service <a href="/matrix/">feature matrix</a>.</p></div>
   <div data-filter-scope="features-${escapeHtml(product.profile.id)}">
   ${filter}
   <div class="table-wrap"><table class="data-table feature-table">
-    <thead><tr><th>Service</th><th>Feature</th><th>Status</th><th>Modes</th><th>API contract</th><th>Verification</th></tr></thead>
+    <thead><tr><th>Service</th><th>Feature</th><th>Code lifecycle</th><th>Runtime/modes</th><th>Release availability / API contract</th><th>Verification/proof</th></tr></thead>
     <tbody data-filter-list="features">
-${renderFeatureRows(rows, productNames, (_productId, featureId) => `feature/${featureId}`, false)}
+${renderFeatureRows(rows, productNames, (_productId, featureId) => `feature/${featureId}`, false, showGate)}
     </tbody>
   </table></div>
   </div>
@@ -960,9 +1069,9 @@ function renderLlms(site: LoadedSite): string {
     lines.push("");
     lines.push(product.profile.summary);
     lines.push("");
-    lines.push(`- Product page: ${brand.docsUrl}/products/${product.profile.id}/`);
+    lines.push(`- [Product page](products/${product.profile.id}/index.html)`);
     for (const spec of product.specs) {
-      lines.push(`- OpenAPI ${spec.spec.label}: ${brand.docsUrl}/openapi/${product.profile.id}-${spec.spec.id}.json`);
+      lines.push(`- [OpenAPI ${spec.spec.label}](openapi/${product.profile.id}/${spec.spec.id}.json)`);
     }
     lines.push(`- Operations: ${product.operations.length}`);
     if (product.featureMatrix) {
@@ -975,19 +1084,20 @@ function renderLlms(site: LoadedSite): string {
   }
   lines.push("## Indexes");
   lines.push("");
-  lines.push(`- Operations: ${brand.docsUrl}/operations/`);
-  lines.push(`- Feature matrix: ${brand.docsUrl}/matrix/`);
-  lines.push(`- Operation inventory CSV: ${brand.docsUrl}/downloads/api.csv`);
-  lines.push(`- Feature matrix CSV: ${brand.docsUrl}/downloads/features.csv`);
-  lines.push(`- llms.txt: ${brand.docsUrl}/llms.txt`);
+  lines.push("- [Overview](index.html)");
+  lines.push("- [Operations](operations/index.html)");
+  lines.push("- [Feature matrix](matrix/index.html)");
+  lines.push("- [Operation inventory CSV](downloads/api.csv)");
+  lines.push("- [Feature matrix CSV](downloads/features.csv)");
+  lines.push("- [llms.txt](llms.txt)");
   lines.push("");
   return lines.join("\n");
 }
 
 function csvCell(value: unknown): string {
   let text = value === undefined || value === null ? "" : String(value);
-  if (/^[=+\-@\t\r]/u.test(text) || /^\s+[=+\-@]/u.test(text)) text = `'${text}`;
-  if (/[",\r\n]|^\s|\s$/u.test(text)) text = `"${text.replaceAll('"', '""')}"`;
+  if (/^[\x00-\x1f\s]*[=+\-@|]/u.test(text)) text = `'${text}`;
+  if (/[",\r\n\t]|^\s|\s$/u.test(text)) text = `"${text.replaceAll('"', '""')}"`;
   return text;
 }
 
@@ -1000,6 +1110,7 @@ export { csvCell };
 
 function renderFeaturesCsv(site: LoadedSite): string {
   const productNames = new Map(site.products.map((product) => [product.profile.id, product.profile.name]));
+  const showGate = site.profile.audience === "private-engineering";
   const rows: unknown[][] = [
     [
       "product",
@@ -1028,7 +1139,7 @@ function renderFeaturesCsv(site: LoadedSite): string {
       feature.modes.join("; "),
       linked.operations.map((operation) => operation.canonicalKey).join("; "),
       linked.unresolved.join("; "),
-      feature.gate ?? "",
+      showGate ? feature.gate ?? "" : "",
       feature.witnesses.length,
       feature.notes,
     ]);
@@ -1119,7 +1230,7 @@ export function renderSite(site: LoadedSite): RenderedSite {
   for (const product of site.products) {
     files.set(`products/${product.profile.id}/index.html`, renderProductPage(site, product));
     for (const spec of product.specs) {
-      files.set(`openapi/${product.profile.id}-${spec.spec.id}.json`, spec.spec.rawText);
+      files.set(`openapi/${product.profile.id}/${spec.spec.id}.json`, `${JSON.stringify(spec.spec.document, null, 2)}\n`);
     }
   }
   files.set("downloads/features.csv", renderFeaturesCsv(site));
@@ -1127,6 +1238,7 @@ export function renderSite(site: LoadedSite): RenderedSite {
   files.set("llms.txt", renderLlms(site));
   files.set("assets/hub.css", readFileSync(path.join(ROOT, "docs-hub", "hub.css")));
   files.set("assets/hub.js", readFileSync(path.join(ROOT, "docs-hub", "hub.js")));
+  files.set("assets/theme.js", readFileSync(path.join(ROOT, "docs-hub", "theme.js")));
   files.set("assets/brand.css", renderBrandCss(brand, site.themeCss));
   files.set("assets/brand-mark.svg", renderBrandMark(brand));
   const fonts = [
