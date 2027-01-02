@@ -1,0 +1,72 @@
+{
+  "schema": "artifacts.feature-matrix/v1",
+  "next_id": 101,
+  "snapshot": {
+    "label": "v0.0.23",
+    "version": "0.0.23"
+  },
+  "domains": [
+    {
+      "id": "workspace-crates",
+      "title": "Workspace modules"
+    },
+    {
+      "id": "web-surface",
+      "title": "HTTP API surface"
+    }
+  ],
+  "features": [
+    {
+      "id": "AF-F-001",
+      "title": "Actions Domain: Confirmations, Live Call and Notifications",
+      "domain": "workspace-crates",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "path": "crates/artifacts-actions",
+      "gate": "cargo test -p artifacts-actions",
+      "witnesses": [
+        {
+          "path": "crates/artifacts-actions/Cargo.toml",
+          "literal": "name = \"artifacts-actions\""
+        },
+        {
+          "path": "crates/artifacts-actions/src/lib.rs",
+          "literal": "pub mod confirmations;"
+        }
+      ],
+      "openapi_ops": [],
+      "notes": "Confirmation-gated action calls, owner-access checks, try and live call operations, e-mail and failure notifications."
+    },
+    {
+      "id": "AF-F-027",
+      "title": "Service Probes, OpenAPI Document and Capability Flags",
+      "domain": "web-surface",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "path": "crates/artifacts-proto",
+      "gate": "cargo test -p artifacts-proto && python3 -I -B scripts/check-openapi-parity.py --check --spec openapi.json",
+      "witnesses": [
+        {
+          "path": "openapi.json",
+          "literal": "\"operationId\": \"health\""
+        },
+        {
+          "path": "crates/artifacts-proto/build.rs",
+          "literal": "operation catalogue from the committed"
+        }
+      ],
+      "openapi_ops": [
+        "health",
+        "ready",
+        "openapi",
+        "capabilities",
+        "features"
+      ],
+      "notes": "Unauthenticated health and readiness probes, the OpenAPI 3.1 document, deployment capability flags and the fixed five-key capability probe. Covers 5 operations: `health`, `ready`, `openapi`, `capabilities`, `features`."
+    }
+  ]
+}

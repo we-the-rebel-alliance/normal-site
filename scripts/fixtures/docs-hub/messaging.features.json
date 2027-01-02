@@ -1,0 +1,101 @@
+{
+  "schema": "rebel.feature-matrix/v1",
+  "snapshot": {
+    "label": "v0.0.10",
+    "version": "0.0.10"
+  },
+  "domains": [
+    {
+      "id": "relay",
+      "title": "Relay listener"
+    },
+    {
+      "id": "daemon",
+      "title": "Local daemon"
+    }
+  ],
+  "features": [
+    {
+      "id": "MSG-F-001",
+      "title": "Relay feature probe",
+      "domain": "relay",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "getFeatures"
+      ],
+      "notes": "Fixed-shape capability probe on the relay's own listener."
+    },
+    {
+      "id": "MSG-F-002",
+      "title": "Relay health and readiness",
+      "domain": "relay",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "health",
+        "readiness"
+      ],
+      "notes": "Liveness and readiness probes for the relay process."
+    },
+    {
+      "id": "MSG-F-003",
+      "title": "Audit records and ICE credentials",
+      "domain": "relay",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "listAudit",
+        "iceServers"
+      ],
+      "notes": "Hash-chained audit reads and time-limited TURN and ICE credentials."
+    },
+    {
+      "id": "MSG-F-004",
+      "title": "Local device status and binding",
+      "domain": "daemon",
+      "status": "Active",
+      "modes": [
+        "Local"
+      ],
+      "openapi_ops": [
+        "device.status",
+        "device.bind"
+      ],
+      "notes": "The daemon's local device status and pairing calls over its socket."
+    },
+    {
+      "id": "MSG-F-005",
+      "title": "Tasks and asks",
+      "domain": "daemon",
+      "status": "Active",
+      "modes": [
+        "Local"
+      ],
+      "openapi_ops": [
+        "task.create",
+        "ask.create"
+      ],
+      "notes": "Agent task creation and out-of-band questions answered by a person."
+    },
+    {
+      "id": "MSG-F-006",
+      "title": "Relay WebSocket connection",
+      "domain": "relay",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "messaging:relay:1:GET:/v1/connect"
+      ],
+      "notes": "The relay's frame transport at its documented path."
+    }
+  ]
+}

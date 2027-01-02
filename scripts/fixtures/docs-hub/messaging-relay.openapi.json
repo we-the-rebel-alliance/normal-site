@@ -1,0 +1,33 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title":"Messaging relay HTTP API","version":"0.0.10","description":"The HTTP surface of a Messaging relay."},
+  "paths": {
+    "/healthz": {
+      "get": {"operationId":"health","summary":"Liveness","responses":{"200":{"description":"OK"}}}
+    },
+    "/readyz": {
+      "get": {"operationId":"readiness","summary":"Readiness","responses":{"200":{"description":"Ready"}}}
+    },
+    "/v1/features": {
+      "get": {"operationId":"getFeatures","summary":"Feature probe","responses":{"200":{"description":"Feature answer"}}}
+    },
+    "/v1/relay/summary": {
+      "get": {"operationId":"relaySummary","summary":"Relay summary","responses":{"200":{"description":"Summary"}}}
+    },
+    "/v1/audit": {
+      "get": {"operationId":"listAudit","summary":"List hash-chained audit records","security":[{"BearerAuth":[]}],"responses":{"200":{"description":"Audit page"}}}
+    },
+    "/v1/ice-servers": {
+      "get": {"operationId":"iceServers","summary":"Mint time-limited TURN/ICE credentials","security":[{"MessagingDeviceAuth":[]}],"responses":{"200":{"description":"ICE servers"}}}
+    },
+    "/v1/connect": {
+      "get": {"operationId":"connect","summary":"Relay WebSocket","responses":{"101":{"description":"Switching protocols"}}}
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {"type":"http","scheme":"bearer","description":"Account bearer token."},
+      "MessagingDeviceAuth": {"type":"apiKey","in":"header","name":"X-Messaging-Device","description":"Device-bound credential minted by the local daemon."}
+    }
+  }
+}

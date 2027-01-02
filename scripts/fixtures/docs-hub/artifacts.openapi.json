@@ -1,0 +1,61 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title":"Artifacts HTTP API","version":"0.0.23","x-artifacts-contract-version":2,"description":"Artifacts HTTP API for files, folders, rooms and shared workspaces."},
+  "security": [{"bearerAuth":[]}],
+  "paths": {
+    "/v1/health": {
+      "get": {"operationId":"health","summary":"The service is alive.","security":[],"responses":{"200":{"description":"OK"}}}
+    },
+    "/v1/ready": {
+      "get": {"operationId":"ready","summary":"The service is ready.","security":[],"responses":{"200":{"description":"OK"}}}
+    },
+    "/v1/openapi.json": {
+      "get": {"operationId":"openapi","summary":"This document.","security":[],"responses":{"200":{"description":"OpenAPI document"}}}
+    },
+    "/v1/capabilities": {
+      "get": {"operationId":"capabilities","summary":"Deployment capability flags.","security":[],"responses":{"200":{"description":"Capabilities"}}}
+    },
+    "/v1/features": {
+      "get": {"operationId":"features","summary":"Service capability probe.","security":[],"responses":{"200":{"description":"Feature probe"}}}
+    },
+    "/v1/auth_status": {
+      "post": {"operationId":"auth_status","summary":"Run the auth_status tool.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ToolRequest"}}}},"responses":{"200":{"description":"Authenticated identity status and caller quota."},"400":{"description":"Bad request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Refusal"}}}}}}
+    },
+    "/v1/get_quota": {
+      "post": {"operationId":"get_quota","summary":"Run the get_quota tool.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ToolRequest"}}}},"responses":{"200":{"description":"Read caller quota."},"400":{"description":"Bad request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Refusal"}}}}}}
+    },
+    "/v1/list_starter_apps": {
+      "post": {"operationId":"list_starter_apps","summary":"Run the list_starter_apps tool.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ToolRequest"}}}},"responses":{"200":{"description":"List starter apps."},"400":{"description":"Bad request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Refusal"}}}}}}
+    },
+    "/v1/list_external_shares": {
+      "post": {"operationId":"list_external_shares","summary":"Run the list_external_shares tool.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ToolRequest"}}}},"responses":{"200":{"description":"List external shares."},"400":{"description":"Bad request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Refusal"}}}}}}
+    },
+    "/v1/revoke_external_shares": {
+      "post": {"operationId":"revoke_external_shares","summary":"Run the revoke_external_shares tool.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ToolRequest"}}}},"responses":{"200":{"description":"Revoke external shares."},"400":{"description":"Bad request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Refusal"}}}}}}
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {"type":"http","scheme":"bearer","description":"Account or service bearer token."}
+    },
+    "schemas": {
+      "ToolRequest": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "input": {
+            "type": "object"
+          }
+        }
+      },
+      "Refusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

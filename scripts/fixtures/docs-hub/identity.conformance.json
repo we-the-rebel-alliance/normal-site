@@ -1,0 +1,25 @@
+{
+  "schema": "rebel.conformance/v1",
+  "checks": [
+    {
+      "name": "OpenID Connect discovery",
+      "status": "pass",
+      "note": "Document shape and issuer fields match the profile."
+    },
+    {
+      "name": "PKCE authorisation code flow",
+      "status": "pass",
+      "note": "S256 verifier is required for every public client."
+    },
+    {
+      "name": "Plan policy conformance",
+      "status": "pass",
+      "note": "Plan limits and entitlements agree with the deployment profile."
+    },
+    {
+      "name": "Single-owner local sign-in",
+      "status": "conditional",
+      "note": "Enabled only when the single-owner preset is active."
+    }
+  ]
+}

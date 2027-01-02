@@ -1,0 +1,117 @@
+{
+  "schema": "artifacts.feature-matrix/v1",
+  "next_id": 101,
+  "snapshot": {
+    "label": "v0.0.23",
+    "version": "0.0.23",
+    "workspace_crates": 26
+  },
+  "domains": [
+    {
+      "id": "workspace-crates",
+      "title": "Workspace modules"
+    },
+    {
+      "id": "web-surface",
+      "title": "HTTP API surface"
+    },
+    {
+      "id": "starter-apps",
+      "title": "Starter apps"
+    }
+  ],
+  "features": [
+    {
+      "id": "AF-F-001",
+      "title": "Actions Domain: Confirmations, Live Call and Notifications",
+      "domain": "workspace-crates",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [],
+      "notes": "Confirmation-gated action calls, owner-access checks, try and live call operations, e-mail and failure notifications."
+    },
+    {
+      "id": "AF-F-013",
+      "title": "Cloud Storage, S3-Compatible and Azure Object Store Adapters",
+      "domain": "workspace-crates",
+      "status": "Active",
+      "modes": [
+        "Cloud"
+      ],
+      "openapi_ops": [],
+      "notes": "BlobStore adapters for Google Cloud Storage, S3-compatible stores and Azure Blob Storage, with TLS, IAM and bounded upload support."
+    },
+    {
+      "id": "AF-F-025",
+      "title": "Single-Node SQLite Document Store and Local Blob Store",
+      "domain": "workspace-crates",
+      "status": "Active",
+      "modes": [
+        "Local",
+        "One-Server"
+      ],
+      "openapi_ops": [],
+      "notes": "SQLite document store with revisions, transactions and watches, and local filesystem blob store with content hashes and ranges."
+    },
+    {
+      "id": "AF-F-027",
+      "title": "Service Probes, OpenAPI Document and Capability Flags",
+      "domain": "web-surface",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "health",
+        "ready",
+        "openapi",
+        "capabilities",
+        "features"
+      ],
+      "notes": "Unauthenticated health and readiness probes, the OpenAPI 3.1 document, deployment capability flags and the fixed five-key capability probe. Covers 5 operations: `health`, `ready`, `openapi`, `capabilities`, `features`."
+    },
+    {
+      "id": "AF-F-028",
+      "title": "Authenticated Identity Status and Caller Quota",
+      "domain": "web-surface",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "auth_status",
+        "get_quota"
+      ],
+      "notes": "Reports who the authenticated agent acts for, approved access, and the caller's bytes, app and personal file usage against caps. Covers 2 operations: `auth_status`, `get_quota`."
+    },
+    {
+      "id": "AF-F-045",
+      "title": "Organisation External Share Listing and Revocation",
+      "domain": "web-surface",
+      "status": "Active",
+      "modes": [
+        "Cloud"
+      ],
+      "openapi_ops": [
+        "list_external_shares",
+        "revoke_external_shares"
+      ],
+      "notes": "Organisation administrator listing and bulk revocation of explicit external shares and folder grants held by one person. Covers 2 operations: `list_external_shares`, `revoke_external_shares`."
+    },
+    {
+      "id": "AF-F-066",
+      "title": "Starter App `std/doc`: Live Collaborative Document",
+      "domain": "starter-apps",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "list_starter_apps"
+      ],
+      "notes": "Document editor bundle with live collections, presence, personal state and embeddable edits."
+    }
+  ]
+}

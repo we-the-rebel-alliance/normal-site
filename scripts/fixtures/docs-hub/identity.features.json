@@ -1,0 +1,107 @@
+{
+  "schema": "rebel.feature-matrix/v1",
+  "snapshot": {
+    "label": "v0.0.12",
+    "version": "0.0.12"
+  },
+  "domains": [
+    {
+      "id": "discovery",
+      "title": "Discovery and signing keys"
+    },
+    {
+      "id": "account",
+      "title": "Accounts and sessions"
+    },
+    {
+      "id": "projects",
+      "title": "Projects and rosters"
+    },
+    {
+      "id": "probes",
+      "title": "Service probes"
+    }
+  ],
+  "features": [
+    {
+      "id": "IDN-F-001",
+      "title": "OpenID Connect discovery and signing keys",
+      "domain": "discovery",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "identity:http:1:GET:/.well-known/openid-configuration",
+        "identity:http:1:GET:/.well-known/jwks.json"
+      ],
+      "notes": "Discovery metadata and the public JSON Web Key Set publish the issuer, endpoints and rotation keys."
+    },
+    {
+      "id": "IDN-F-002",
+      "title": "Honest feature and capability probe",
+      "domain": "probes",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "identity:http:1:GET:/v1/features"
+      ],
+      "notes": "Reads back the service name, package version, public API major, capability ids and optional limitations."
+    },
+    {
+      "id": "IDN-F-003",
+      "title": "Brand profile resolution",
+      "domain": "discovery",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "identity:http:1:GET:/v1/brands/current"
+      ],
+      "notes": "Resolves the active brand profile from the request host without a query override."
+    },
+    {
+      "id": "IDN-F-004",
+      "title": "Projects, rosters and binding tokens",
+      "domain": "projects",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "identity:http:1:GET:/v1/projects/{projectId}",
+        "identity:http:1:GET:/v1/projects/{projectId}/members",
+        "identity:http:1:POST:/v1/projects/{projectId}/binding-token"
+      ],
+      "notes": "Project reads, roster membership and short-lived home-host binding tokens for trusted clients."
+    },
+    {
+      "id": "IDN-F-005",
+      "title": "Hash-chained audit and account sessions",
+      "domain": "account",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "identity:http:1:GET:/v1/audit",
+        "identity:http:1:DELETE:/account/sessions/{sessionId}"
+      ],
+      "notes": "Append-only audit reads and revocation of a single signed-in account session."
+    },
+    {
+      "id": "IDN-F-006",
+      "title": "Single-owner self-host preset",
+      "domain": "account",
+      "status": "Active",
+      "modes": [
+        "Local"
+      ],
+      "openapi_ops": [],
+      "notes": "Local issuer semantics with one owner account and no external identity provider."
+    }
+  ]
+}

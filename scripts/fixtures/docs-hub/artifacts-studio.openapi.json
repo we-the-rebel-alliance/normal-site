@@ -1,0 +1,31 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title":"Studio console browser data","version":"1.0.0","description":"Same-origin JSON requests made by the default console on a Studio host."},
+  "paths": {
+    "/api/change-requests/{id}": {
+      "get": {"operationId":"studioReadChangeRequest","summary":"Read one change request for personal review.","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Change request","content":{"application/json":{"schema":{"type":"object","properties":{"id":{"type":"string"}}}}}}}}
+    },
+    "/api/activity": {
+      "get": {"operationId":"studioListPersonalActivity","summary":"Read the current person's activity, newest first.","responses":{"200":{"description":"Activity","content":{"application/json":{"schema":{"type":"array","items":{"type":"object"}}}}}}}
+    },
+    "/api/library": {
+      "get": {"operationId":"studioListLibrary","summary":"Read the caller's private Personal Library pins.","responses":{"200":{"description":"Library","content":{"application/json":{"schema":{"type":"object","properties":{"pins":{"type":"array","items":{"type":"object"}}}}}}}}}
+    },
+    "/api/brand/theme": {
+      "get": {"operationId":"studioGetTheme","summary":"Read the active safe typed theme for this Studio host.","responses":{"200":{"description":"Theme","content":{"application/json":{"schema":{"type":"object","properties":{"tokens":{"type":"object"}}}}}}}},
+      "put": {"operationId":"studioConfirmTheme","summary":"Confirm and apply a new theme revision.","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","properties":{"tokens":{"type":"object"}}}}}},"responses":{"200":{"description":"Theme applied"}}}
+    }
+  },
+  "components": {
+    "schemas": {
+      "ThemeTokens": {
+        "type": "object",
+        "properties": {
+          "accent": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "schema": "rebel.feature-matrix/v1",
+  "snapshot": {
+    "label": "v0.0.22",
+    "version": "0.0.22"
+  },
+  "domains": [
+    {
+      "id": "catalogue",
+      "title": "Model catalogue and probes"
+    },
+    {
+      "id": "keys",
+      "title": "Keys and budgets"
+    },
+    {
+      "id": "administration",
+      "title": "Administration"
+    }
+  ],
+  "features": [
+    {
+      "id": "MDL-F-001",
+      "title": "Capability probe and model catalogue",
+      "domain": "catalogue",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "getFeatures",
+        "listModels"
+      ],
+      "notes": "Public feature probe and the deployment's model catalogue in the gateway's own shape."
+    },
+    {
+      "id": "MDL-F-002",
+      "title": "Router-prefixed model catalogue",
+      "domain": "catalogue",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "listRouterModels"
+      ],
+      "notes": "The router path serves the same catalogue and is also reachable through its compatibility alias."
+    },
+    {
+      "id": "MDL-F-003",
+      "title": "Personal keys",
+      "domain": "keys",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "listPersonalKeys",
+        "getPersonalKey"
+      ],
+      "notes": "A signed-in person lists and reads keys that act as them in one workspace."
+    },
+    {
+      "id": "MDL-F-004",
+      "title": "Workspace budgets",
+      "domain": "keys",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "listBudgets",
+        "setBudget"
+      ],
+      "notes": "Monthly workspace and member budgets with owner and administrator controls."
+    },
+    {
+      "id": "MDL-F-005",
+      "title": "Administrator audit trail",
+      "domain": "administration",
+      "status": "Active",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [
+        "listAdminAudit"
+      ],
+      "notes": "Every administrator change, newest first, for the calling administrator's organisation."
+    },
+    {
+      "id": "MDL-F-006",
+      "title": "Provider inference dialects",
+      "domain": "catalogue",
+      "status": "Experimental",
+      "modes": [
+        "All"
+      ],
+      "openapi_ops": [],
+      "notes": "Chat, Responses and Messages dialects share one gateway; this row is a placeholder for a future dialect sample."
+    }
+  ]
+}

@@ -1,0 +1,219 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title":"Model gateway HTTP API","version":"0.0.22","description":"One key and one base URL for a curated model catalogue."},
+  "paths": {
+    "/v1/features": {
+      "get": {"operationId":"getFeatures","tags":["Health"],"summary":"Feature probe","security":[],"responses":{"200":{"description":"Feature answer","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FeatureAnswer"},"examples":{"sample":{"$ref":"#/components/examples/FeatureSample"}}}}}}}
+    },
+    "/v1/models": {
+      "get": {"operationId":"listModels","tags":["Models"],"summary":"List models","security":[],"responses":{"200":{"description":"Model list","content":{"application/json":{"schema":{"oneOf":[{"$ref":"#/components/schemas/ModelList"},{"$ref":"#/components/schemas/AnthropicModelList"}]}}}}}}
+    },
+    "/router/v1/models": {
+      "get": {"operationId":"listRouterModels","tags":["Models"],"summary":"List router models","security":[],"responses":{"200":{"description":"Model list","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelList"}}}}}}
+    },
+    "/models/v1/models": {"$ref":"#/paths/~1router~1v1~1models"},
+    "/router/v1/keys/{id}": {
+      "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],
+      "get": {"operationId":"getPersonalKey","tags":["Personal keys"],"summary":"Read personal key","security":[{"personToken":[]},{"consoleSession":[]}],"responses":{"200":{"description":"Personal key","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PersonalKey"}}}}}},
+      "delete": {"operationId":"revokePersonalKey","tags":["Personal keys"],"summary":"Revoke personal key","security":[{"personToken":[]},{"consoleSession":[]}],"responses":{"200":{"description":"Revoked"}}},
+      "patch": {"operationId":"updatePersonalKey","tags":["Personal keys"],"summary":"Update personal key","security":[{"personToken":[]},{"consoleSession":[]}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","properties":{"name":{"type":"string"}}}}}},"responses":{"200":{"description":"Updated","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PersonalKey"}}}}}}
+    },
+    "/models/v1/keys/{id}": {"$ref":"#/paths/~1router~1v1~1keys~1{id}"},
+    "/router/v1/budgets": {
+      "get": {"operationId":"listBudgets","tags":["Budgets"],"summary":"List budgets","security":[{"adminToken":[]},{"consoleSession":[]}],"responses":{"200":{"description":"Budgets"}}},
+      "put": {"operationId":"setBudget","tags":["Budgets"],"summary":"Set budget","security":[{"adminToken":[]},{"consoleSession":[]}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/BudgetInput"}}}},"responses":{"200":{"description":"Budget"}}}
+    },
+    "/models/v1/budgets": {"$ref":"#/paths/~1router~1v1~1budgets"},
+    "/router/v1/admin/audit": {
+      "get": {"operationId":"listAdminAudit","tags":["Admin"],"summary":"List administrator audit","security":[{"adminToken":[]}],"responses":{"200":{"description":"Audit list"}}}
+    },
+    "/models/v1/admin/audit": {"$ref":"#/paths/~1router~1v1~1admin~1audit"},
+    "/router/v1/keys": {
+      "get": {"operationId":"listPersonalKeys","tags":["Personal keys"],"summary":"List personal keys","security":[{"personToken":[]},{"consoleSession":[]}],"responses":{"200":{"description":"Keys"}}},
+      "post": {"operationId":"mintPersonalKey","tags":["Personal keys"],"summary":"Mint personal key","security":[{"personToken":[]},{"consoleSession":[]}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","properties":{"name":{"type":"string"}}}}}},"responses":{"201":{"description":"Minted"}}}
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "personToken": {"type":"http","scheme":"bearer","bearerFormat":"Personal key"},
+      "consoleSession": {"type":"apiKey","in":"header","name":"X-Console-Session"},
+      "adminToken": {"type":"http","scheme":"bearer","bearerFormat":"Administrator key"}
+    },
+    "schemas": {
+      "FeatureAnswer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "service",
+          "api_major"
+        ],
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "api_major": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ModelList": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "object",
+          "data"
+        ],
+        "properties": {
+          "object": {
+            "const": "list",
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AnthropicModelList": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "KeyIdentity": {
+        "type": "object",
+        "required": [
+          "account_id"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "PersonalKey": {
+        "type": "object",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/KeyIdentity"
+          }
+        ],
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "integer",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "BudgetInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "monthly_limit_usd"
+        ],
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "workspace",
+              "team",
+              "member"
+            ]
+          },
+          "monthly_limit_usd": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "alert_thresholds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        }
+      }
+    },
+    "examples": {
+      "FeatureSample": {
+        "summary": "Example feature probe",
+        "value": {
+          "service": "models",
+          "api_major": 1,
+          "capabilities": [
+            "inference"
+          ]
+        }
+      }
+    }
+  }
+}

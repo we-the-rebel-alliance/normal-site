@@ -1,0 +1,45 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title":"Identity","version":"0.0.12","description":"Brand-neutral OIDC issuer and account service."},
+  "paths": {
+    "/": {
+      "get": {"summary":"Service root","responses":{"200":{"description":"OK"}}}
+    },
+    "/.well-known/openid-configuration": {
+      "get": {"summary":"OpenID Connect discovery","responses":{"200":{"description":"Discovery document","content":{"application/json":{"schema":{"type":"object","properties":{"issuer":{"type":"string"}},"required":["issuer"]}}}}}}
+    },
+    "/.well-known/jwks.json": {
+      "get": {"summary":"JSON Web Key Set","responses":{"200":{"description":"Key set","content":{"application/json":{"schema":{"type":"object","properties":{"keys":{"type":"array","items":{"type":"object"}}}}}}}}}
+    },
+    "/account/apps": {
+      "get": {"summary":"List account apps","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Apps"}}}
+    },
+    "/account/sessions/{sessionId}": {
+      "delete": {"summary":"Revoke account session","security":[{"bearerAuth":[]}],"parameters":[{"name":"sessionId","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Ended"}}}
+    },
+    "/v1/audit": {
+      "get": {"summary":"Read audit records","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Audit page"}}}
+    },
+    "/v1/brands/current": {
+      "get": {"summary":"Resolve current brand profile","responses":{"200":{"description":"Brand profile"}}}
+    },
+    "/v1/features": {
+      "get": {"summary":"Honest feature probe","responses":{"200":{"description":"Feature probe"}}}
+    },
+    "/v1/projects/{projectId}": {
+      "get": {"summary":"Read project","security":[{"bearerAuth":[]}],"parameters":[{"name":"projectId","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Project"}}}
+    },
+    "/v1/projects/{projectId}/members": {
+      "get": {"summary":"List project members","security":[{"bearerAuth":[]}],"parameters":[{"name":"projectId","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Members"}}},
+      "post": {"summary":"Add project member","security":[{"bearerAuth":[]}],"parameters":[{"name":"projectId","in":"path","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","properties":{"principal":{"type":"string"}},"required":["principal"]}}}},"responses":{"201":{"description":"Created"}}}
+    },
+    "/v1/projects/{projectId}/binding-token": {
+      "post": {"summary":"Mint binding token","security":[{"bearerAuth":[]}],"parameters":[{"name":"projectId","in":"path","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","properties":{"purpose":{"type":"string"}}}}}},"responses":{"200":{"description":"Token"}}}
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {"type":"http","scheme":"bearer","description":"Account access token."}
+    }
+  }
+}

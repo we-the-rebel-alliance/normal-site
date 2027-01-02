@@ -1,0 +1,159 @@
+{
+  "schema": "rebel.docs-profile/v1",
+  "audience": "public-builder",
+  "brand": {
+    "id": "acme",
+    "name": "Acme Agent Cloud",
+    "domain": "docs.acme.invalid",
+    "docsUrl": "https://docs.acme.invalid",
+    "tagline": "OpenAPI and feature documentation for Acme Agent Cloud services.",
+    "accentHex": "#0f766e",
+    "logoText": "Acme",
+    "supportUrl": "https://support.acme.invalid",
+    "themeCss": "acme-theme.css"
+  },
+  "products": [
+    {
+      "id": "identity",
+      "name": "Identity",
+      "kind": "service",
+      "tag": "v0.0.12",
+      "visibility": "public",
+      "summary": "Brand-neutral OIDC issuer, cross-client host broker, projects, agents, grants and audit.",
+      "listenerPolicy": {
+        "label": "HTTPS issuer listener",
+        "boundary": "Public discovery and probe routes share one origin with authenticated account and project routes.",
+        "note": "OpenAPI declares bearerAuth on protected routes. Operations without a security block are marked as unspecified in the specification."
+      },
+      "specs": [
+        {
+          "id": "http",
+          "label": "Identity HTTP API",
+          "file": "identity.openapi.json",
+          "runtimePath": "https://identity.example.invalid",
+          "listener": {
+            "label": "HTTPS issuer listener",
+            "address": "https://identity.example.invalid",
+            "boundary": "Network-facing issuer listener with public discovery endpoints."
+          }
+        }
+      ],
+      "featureMatrix": {
+        "file": "identity.features.json"
+      },
+      "capabilities": {
+        "file": "identity.capabilities.json"
+      },
+      "conformance": {
+        "file": "identity.conformance.json"
+      },
+      "cookbooks": [
+        {
+          "title": "Local bootstrap",
+          "summary": "Start a single-owner issuer and verify it with the feature probe.",
+          "file": "identity.cookbook.md"
+        }
+      ]
+    },
+    {
+      "id": "models",
+      "name": "Models",
+      "kind": "service",
+      "tag": "v0.0.22",
+      "visibility": "public",
+      "summary": "One key and one base URL for a curated set of models across provider dialects.",
+      "listenerPolicy": "HTTPS gateway listener with public catalogue, keyed inference and administrator routes.",
+      "specs": [
+        {
+          "id": "http",
+          "label": "Model gateway HTTP API",
+          "file": "models.openapi.json",
+          "runtimePath": "https://models.example.invalid",
+          "listener": "HTTPS gateway listener"
+        }
+      ],
+      "featureMatrix": {
+        "file": "models.features.json"
+      }
+    },
+    {
+      "id": "artifacts",
+      "name": "Artifacts",
+      "kind": "service",
+      "tag": "v0.0.23",
+      "visibility": "public",
+      "summary": "Studio artifacts, files, folders, collaboration rooms and shared workspaces.",
+      "listenerPolicy": {
+        "label": "Service and Studio listeners",
+        "boundary": "The HTTP API uses bearer tokens. Browser data is served only on a Studio host and never on a user-content origin.",
+        "note": "The Studio browser data specification omits security blocks. Its operations are marked as unspecified in the specification."
+      },
+      "specs": [
+        {
+          "id": "http",
+          "label": "Artifacts HTTP API",
+          "file": "artifacts.openapi.json",
+          "runtimePath": "https://artifacts.example.invalid",
+          "listener": {
+            "label": "Service and Studio API listener",
+            "address": "https://artifacts.example.invalid",
+            "boundary": "Bearer token required by the document security block."
+          }
+        },
+        {
+          "id": "studio",
+          "label": "Studio console browser data",
+          "file": "artifacts-studio.openapi.json",
+          "runtimePath": "https://studio.example.invalid",
+          "listener": {
+            "label": "Studio host only",
+            "address": "https://studio.example.invalid",
+            "boundary": "Same-origin browser session on a Studio host; never user-content origins."
+          }
+        }
+      ],
+      "featureMatrix": {
+        "file": "artifacts.features.json"
+      }
+    },
+    {
+      "id": "messaging",
+      "name": "Messaging",
+      "kind": "service",
+      "tag": "v0.0.10",
+      "visibility": "public",
+      "summary": "Relay and local daemon for end-to-end encrypted conversations and agent messaging.",
+      "listenerPolicy": {
+        "label": "Two independent security boundaries",
+        "boundary": "The relay listener and the local daemon socket are separate planes with distinct authentication and storage rules.",
+        "note": "The daemon document omits security blocks because its socket is local. Operations are marked as unspecified in the specification."
+      },
+      "specs": [
+        {
+          "id": "relay",
+          "label": "Messaging relay HTTP API",
+          "file": "messaging-relay.openapi.json",
+          "runtimePath": "https://relay.example.invalid",
+          "listener": {
+            "label": "Relay listener",
+            "address": "https://relay.example.invalid",
+            "boundary": "Network-facing relay listener. No admin console shares this origin."
+          }
+        },
+        {
+          "id": "messagingd",
+          "label": "messagingd local API",
+          "file": "messaging-messagingd.openapi.json",
+          "listener": {
+            "label": "Local daemon socket",
+            "address": "Unix socket or Windows named pipe with HTTP/2 prior knowledge",
+            "boundary": "Local device socket only. No network listener."
+          }
+        }
+      ],
+      "featureMatrix": {
+        "file": "messaging.features.json"
+      }
+    }
+  ]
+}
