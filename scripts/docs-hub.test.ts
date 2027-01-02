@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   assertCustomerSafe,
+  assertNoPrivateMarkers,
   assertPublicSafe,
   buildDocsHub,
   buildSchemaNode,
@@ -1417,6 +1418,112 @@ describe("brand-neutral docs hub", () => {
     const outLinked = path.join(tempDir("docs-hub-customer-refuse-"), "out");
     expect(() => buildDocsHub(linked, inputDir, outLinked)).toThrow(/escapes/iu);
     expect(existsSync(outLinked)).toBe(false);
+  });
+
+  test("allows visibility schema properties only in genuine OpenAPI Schema Object property maps", () => {
+    const document = {
+      openapi: "3.1.0",
+      info: { title: "Visibility", version: "1.0.0" },
+      paths: {},
+      components: {
+        schemas: {
+          conversation: {
+            type: "object",
+            properties: {
+              conversations: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    visibility: { type: "string", enum: ["public", "private"] },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    expect(() => assertPublicSafe(document, "spec")).not.toThrow();
+    expect(() => assertNoPrivateMarkers(document, "spec")).not.toThrow();
+
+    const withPath = (mutate: (doc: any) => void) => {
+      const copy = structuredClone(document) as any;
+      mutate(copy);
+      return copy;
+    };
+
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.properties.conversations.items.properties.visibility = "private";
+        }),
+        "spec",
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.properties.conversations.items.properties.visibility["x-internal"] = true;
+        }),
+        "spec",
+      ),
+    ).toThrow(/internal/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.properties.conversations.items.properties.visibility.visibility = "private";
+        }),
+        "spec",
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.visibility = "private";
+        }),
+        "spec",
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc["x-meta"] = { properties: { visibility: { type: "string" } } };
+        }),
+        "spec",
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.properties["x-visibility"] = { type: "string" };
+        }),
+        "spec",
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.properties.visibility = {
+            type: "string",
+            description: "visibility: private",
+          };
+        }),
+        "spec",
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() =>
+      assertPublicSafe(
+        withPath((doc) => {
+          doc.components.schemas.conversation.visibility = { type: "string" };
+        }),
+        "spec",
+      ),
+    ).toThrow(/visibility/iu);
+    expect(() => assertPublicSafe({ properties: { visibility: { type: "string" } } }, "plain")).toThrow(
+      /visibility/iu,
+    );
+    expect(() => assertNoPrivateMarkers({ visibility: "private" }, "raw")).toThrow(/visibility/iu);
   });
 
   test("preserves public-builder and private-engineering profile compatibility", () => {

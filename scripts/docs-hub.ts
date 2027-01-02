@@ -5,7 +5,7 @@ import path from "node:path";
 import { loadSite, parseJsonStrict } from "./docs-hub/profile.ts";
 import { buildInventory, loadAssetFiles, renderSite } from "./docs-hub/render.ts";
 
-export { loadSite, validateProfile, assertPublicSafe, assertCustomerSafe, parseJsonStrict } from "./docs-hub/profile.ts";
+export { loadSite, validateProfile, assertPublicSafe, assertNoPrivateMarkers, assertCustomerSafe, parseJsonStrict } from "./docs-hub/profile.ts";
 export {
   canonicalOperationKey,
   canonicalPathTemplate,

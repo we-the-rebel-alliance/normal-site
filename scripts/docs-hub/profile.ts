@@ -610,9 +610,169 @@ function readJsonFile(
   return { value, raw, bytes };
 }
 
+const OPENAPI_METHOD_KEYS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"] as const;
+
+function isOpenApiDocument(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && typeof value.openapi === "string" && /^3\.\d+(?:\.|$)/u.test(value.openapi);
+}
+
+function looksLikeSchemaObject(value: Record<string, unknown>): boolean {
+  return [
+    "type",
+    "properties",
+    "items",
+    "allOf",
+    "anyOf",
+    "oneOf",
+    "$ref",
+    "additionalProperties",
+    "patternProperties",
+    "prefixItems",
+    "enum",
+    "const",
+    "required",
+    "$defs",
+    "definitions",
+  ].some((key) => Object.prototype.hasOwnProperty.call(value, key));
+}
+
+/** Record schema objects used as `visibility` property values in genuine Schema Object property maps. */
+function collectSchemaPropertyValues(schema: unknown, allowed: WeakSet<object>, visited: WeakSet<object>): void {
+  if (!isRecord(schema) || visited.has(schema)) return;
+  visited.add(schema);
+  const properties = schema.properties;
+  if (isRecord(properties)) {
+    for (const [name, child] of Object.entries(properties)) {
+      if (name === "visibility" && isRecord(child)) allowed.add(child);
+      collectSchemaPropertyValues(child, allowed, visited);
+    }
+  }
+  for (const key of ["patternProperties", "dependentSchemas", "$defs", "definitions"]) {
+    const map = schema[key];
+    if (!isRecord(map)) continue;
+    for (const child of Object.values(map)) collectSchemaPropertyValues(child, allowed, visited);
+  }
+  for (const key of [
+    "additionalProperties",
+    "unevaluatedProperties",
+    "unevaluatedItems",
+    "contains",
+    "propertyNames",
+    "not",
+    "if",
+    "then",
+    "else",
+    "contentSchema",
+    "items",
+  ]) {
+    const child = schema[key];
+    if (Array.isArray(child)) {
+      for (const item of child) collectSchemaPropertyValues(item, allowed, visited);
+    } else {
+      collectSchemaPropertyValues(child, allowed, visited);
+    }
+  }
+  for (const key of ["allOf", "anyOf", "oneOf", "prefixItems"]) {
+    const list = schema[key];
+    if (!Array.isArray(list)) continue;
+    for (const child of list) collectSchemaPropertyValues(child, allowed, visited);
+  }
+}
+
+/** Locate schemas from documented OpenAPI 3.1 Schema Object positions only. */
+function collectOpenApiSchemaPropertyValues(document: Record<string, unknown>): WeakSet<object> {
+  const allowed = new WeakSet<object>();
+  const visited = new WeakSet<object>();
+  const visitSchema = (schema: unknown) => collectSchemaPropertyValues(schema, allowed, visited);
+  const visitContent = (content: unknown) => {
+    if (!isRecord(content)) return;
+    for (const media of Object.values(content)) {
+      if (isRecord(media) && media.schema !== undefined) visitSchema(media.schema);
+    }
+  };
+  const visitParameter = (parameter: unknown) => {
+    if (!isRecord(parameter)) return;
+    if (parameter.schema !== undefined) visitSchema(parameter.schema);
+    visitContent(parameter.content);
+  };
+  const visitRequestBody = (body: unknown) => {
+    if (!isRecord(body)) return;
+    visitContent(body.content);
+  };
+  const visitResponse = (response: unknown) => {
+    if (!isRecord(response)) return;
+    if (isRecord(response.headers)) {
+      for (const header of Object.values(response.headers)) visitParameter(header);
+    }
+    visitContent(response.content);
+  };
+  const visitOperation = (operation: unknown) => {
+    if (!isRecord(operation)) return;
+    if (Array.isArray(operation.parameters)) {
+      for (const parameter of operation.parameters) visitParameter(parameter);
+    }
+    if (operation.requestBody !== undefined) visitRequestBody(operation.requestBody);
+    if (isRecord(operation.responses)) {
+      for (const response of Object.values(operation.responses)) visitResponse(response);
+    }
+    if (isRecord(operation.callbacks)) {
+      for (const callback of Object.values(operation.callbacks)) {
+        if (!isRecord(callback)) continue;
+        for (const expression of Object.values(callback)) visitPathItem(expression);
+      }
+    }
+  };
+  const visitPathItem = (item: unknown): void => {
+    if (!isRecord(item)) return;
+    if (Array.isArray(item.parameters)) {
+      for (const parameter of item.parameters) visitParameter(parameter);
+    }
+    for (const method of OPENAPI_METHOD_KEYS) {
+      if (item[method] !== undefined) visitOperation(item[method]);
+    }
+  };
+  if (isRecord(document.paths)) {
+    for (const item of Object.values(document.paths)) visitPathItem(item);
+  }
+  if (isRecord(document.webhooks)) {
+    for (const item of Object.values(document.webhooks)) visitPathItem(item);
+  }
+  const components = document.components;
+  if (isRecord(components)) {
+    if (isRecord(components.schemas)) {
+      for (const schema of Object.values(components.schemas)) visitSchema(schema);
+    }
+    if (isRecord(components.responses)) {
+      for (const response of Object.values(components.responses)) visitResponse(response);
+    }
+    if (isRecord(components.parameters)) {
+      for (const parameter of Object.values(components.parameters)) visitParameter(parameter);
+    }
+    if (isRecord(components.requestBodies)) {
+      for (const body of Object.values(components.requestBodies)) visitRequestBody(body);
+    }
+    if (isRecord(components.headers)) {
+      for (const header of Object.values(components.headers)) visitParameter(header);
+    }
+    if (isRecord(components.callbacks)) {
+      for (const callback of Object.values(components.callbacks)) {
+        if (!isRecord(callback)) continue;
+        for (const expression of Object.values(callback)) visitPathItem(expression);
+      }
+    }
+    if (isRecord(components.pathItems)) {
+      for (const item of Object.values(components.pathItems)) visitPathItem(item);
+    }
+  }
+  return allowed;
+}
+
 /** Refuse private markers and internal source evidence for the public-builder audience. */
 export function assertPublicSafe(value: unknown, context: string): void {
   const stack = new Set<unknown>();
+  const allowedVisibilitySchemas = isOpenApiDocument(value)
+    ? collectOpenApiSchemaPropertyValues(value)
+    : new WeakSet<object>();
   const visibilityPattern = /["']?(?:x-)?visibility["']?\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^#\s,;}\]]+))/giu;
   const patterns: ReadonlyArray<{ readonly regex: RegExp; readonly reason: string }> = [
     {
@@ -672,10 +832,76 @@ export function assertPublicSafe(value: unknown, context: string): void {
         throw new Error(`${context}: private source witness key in ${field}.${key}`);
       }
       if (key === "visibility" || key === "x-visibility") {
+        if (!(key === "visibility" && isRecord(child) && allowedVisibilitySchemas.has(child))) {
+          need(
+            typeof child === "string" && child === "public",
+            `${context}: visibility must be "public" in ${field}.${key}`,
+          );
+        }
+      }
+      if (key === "x-internal") {
         need(
-          typeof child === "string" && child === "public",
-          `${context}: visibility must be "public" in ${field}.${key}`,
+          !(child === true || (typeof child === "string" && child.trim().toLowerCase() === "true")),
+          `${context}: internal marker in ${field}.${key}`,
         );
+      }
+      walk(child, `${field}.${key}`);
+    }
+    stack.delete(node);
+  };
+  walk(value, context);
+}
+
+/** Refuse private markers in a raw input before any normalisation or projection can drop them. */
+export function assertNoPrivateMarkers(value: unknown, context: string): void {
+  const stack = new Set<unknown>();
+  const allowedVisibilitySchemas = isOpenApiDocument(value)
+    ? collectOpenApiSchemaPropertyValues(value)
+    : new WeakSet<object>();
+  const visitedSchemas = new WeakSet<object>();
+  const visibilityPattern = /["']?(?:x-)?visibility["']?\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^#\s,;}\]]+))/giu;
+  const checkString = (text: string, field: string) => {
+    visibilityPattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = visibilityPattern.exec(text)) !== null) {
+      const raw = match[1] ?? match[2] ?? match[3] ?? "";
+      need(raw === "public", `${context}: non-public visibility in ${field}`);
+    }
+  };
+  const walk = (node: unknown, field: string) => {
+    if (typeof node === "string") {
+      checkString(node, field);
+      return;
+    }
+    if (typeof node !== "object" || node === null) return;
+    if (stack.has(node)) return;
+    stack.add(node);
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => walk(item, `${field}[${index}]`));
+      stack.delete(node);
+      return;
+    }
+    const record = node as Record<string, unknown>;
+    for (const [key, child] of Object.entries(record)) {
+      checkString(key, `${field}.<key>`);
+      if (
+        (key === "schema" || key === "input" || key === "output") &&
+        isRecord(child) &&
+        !isOpenApiDocument(value) &&
+        looksLikeSchemaObject(child)
+      ) {
+        collectSchemaPropertyValues(child, allowedVisibilitySchemas, visitedSchemas);
+      }
+      if (/^(?:x-)?witness(?:es)?$/iu.test(key)) {
+        throw new Error(`${context}: private source witness key in ${field}.${key}`);
+      }
+      if (key === "visibility" || key === "x-visibility") {
+        if (!(key === "visibility" && isRecord(child) && allowedVisibilitySchemas.has(child))) {
+          need(
+            typeof child === "string" && child === "public",
+            `${context}: visibility must be "public" in ${field}.${key}`,
+          );
+        }
       }
       if (key === "x-internal") {
         need(
@@ -1366,7 +1592,8 @@ export function loadSite(profileRaw: unknown, inputDir: string, trustInput?: unk
       specs: [],
       operations: [],
       capabilities: [],
-      conformance: [],
+      conformance: parseConformanceReport([], `${product.id}.conformance`),
+      faces: emptyFiveFaceMap(),
       cookbooks: [],
       customer: loadCustomerContent(inputDir, product),
     }));

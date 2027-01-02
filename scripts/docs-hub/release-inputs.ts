@@ -18,6 +18,7 @@ import path from "node:path";
 import { buildDocsHub, type DocsHubBuildResult } from "../docs-hub.ts";
 import { extractOperations } from "./openapi.ts";
 import {
+  assertNoPrivateMarkers,
   assertPublicSafe,
   loadSite,
   parseJsonStrict,
@@ -58,6 +59,16 @@ export interface ReleaseCookbookInput extends ReleaseFileReference {
   readonly summary: string;
 }
 
+export interface ConformanceProjection {
+  readonly mode: "public-check-statuses";
+  readonly approved: true;
+  readonly approval: string;
+}
+
+export interface ReleaseConformanceReference extends ReleaseFileReference {
+  readonly projection?: ConformanceProjection;
+}
+
 interface ReleaseInputCommon {
   readonly id: string;
   readonly name: string;
@@ -75,14 +86,14 @@ export interface ReleaseServiceInput extends ReleaseInputCommon {
   readonly specs: readonly ReleaseSpecInput[];
   readonly featureMatrix?: ReleaseFileReference;
   readonly capabilities?: ReleaseFileReference;
-  readonly conformance?: ReleaseFileReference;
+  readonly conformance?: ReleaseConformanceReference;
   readonly cookbooks?: readonly ReleaseCookbookInput[];
 }
 
 export interface ReleasePluginInput extends ReleaseInputCommon {
   readonly kind: "plugin";
   readonly packageManifest: ReleaseFileReference;
-  readonly conformance: ReleaseFileReference;
+  readonly conformance: ReleaseConformanceReference;
 }
 
 export type ReleaseInput = ReleaseServiceInput | ReleasePluginInput;
@@ -260,6 +271,22 @@ function readVerified(
   };
 }
 
+function parseConformanceReference(ref: unknown, context: string): ConformanceProjection | undefined {
+  need(isRecord(ref), `${context} must be an object`);
+  onlyKeys(ref, ["file", "sha256", "projection"], context);
+  if (ref.projection === undefined) return undefined;
+  const projection = ref.projection;
+  need(isRecord(projection), `${context}.projection must be an object`);
+  onlyKeys(projection, ["mode", "approved", "approval"], `${context}.projection`);
+  need(
+    projection.mode === "public-check-statuses",
+    `${context}.projection: mode must be public-check-statuses`,
+  );
+  need(projection.approved === true, `${context}.projection: conformance projection is not explicitly approved`);
+  const approval = needString(projection.approval, `${context}.projection.approval`);
+  return { mode: "public-check-statuses", approved: true, approval };
+}
+
 function validateRelease(value: unknown, inputTag: string, context: string): ReleaseMetadata {
   need(isRecord(value), `${context}: missing release metadata`);
   onlyKeys(value, ["repository", "tag", "version", "commit", "approved", "approval", "source"], `${context}.release`);
@@ -287,10 +314,29 @@ function validateRelease(value: unknown, inputTag: string, context: string): Rel
 interface NormalizedCheck {
   readonly name: string;
   readonly status: string;
-  readonly note: string;
+  readonly note?: string;
 }
 
-function normalizeConformance(raw: unknown, label: string): { schema: "rebel.conformance/v1"; checks: readonly NormalizedCheck[] } {
+function projectedCheckName(value: unknown, fallback: string): string {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u.test(trimmed)) return trimmed;
+  }
+  return fallback;
+}
+
+function projectedCheckStatus(value: unknown, context: string): string {
+  const status = optionalString(value, `${context}.status`) ?? "unproven";
+  need(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/u.test(status), `${context}: invalid projected conformance status`);
+  need(!/^(?:fail|failed|error)$/iu.test(status), `${context}: conformance check failed`);
+  return status;
+}
+
+function normalizeConformance(
+  raw: unknown,
+  label: string,
+  projection?: ConformanceProjection,
+): { schema: "rebel.conformance/v1"; checks: readonly NormalizedCheck[] } {
   const record = Array.isArray(raw) ? { checks: raw } : raw;
   need(isRecord(record), `${label}: conformance must be an object or array`);
   const checks: NormalizedCheck[] = [];
@@ -315,6 +361,9 @@ function normalizeConformance(raw: unknown, label: string): { schema: "rebel.con
         const context = `${label}: unproven[${index}]`;
         need(isRecord(entry), `${context} must be an object`);
         needString(entry.reason ?? entry.message, `${context}.reason`);
+        optionalString(entry.id, `${context}.id`);
+        optionalString(entry.path, `${context}.path`);
+        optionalString(entry.fix, `${context}.fix`);
       }
     } else {
       throw new Error(`${label}: unproven must be a non-negative integer or an array`);
@@ -330,17 +379,25 @@ function normalizeConformance(raw: unknown, label: string): { schema: "rebel.con
       need(level === "warning" || level === "error", `${context}.level must be warning or error`);
       need(level !== "error", `${context}: conformance error finding ${typeof finding.id === "string" ? finding.id : "unnamed"}: ${message}`);
       warningFindingChecks += 1;
-      const id = optionalString(finding.id, `${context}.id`) ?? "Conformance warning";
+      const id = optionalString(finding.id, `${context}.id`);
       const findingPath = optionalString(finding.path, `${context}.path`);
       const fix = optionalString(finding.fix, `${context}.fix`);
-      const note = [findingPath ? `${findingPath}: ${message}` : message, fix ? `Fix: ${fix}` : ""]
-        .filter(Boolean)
-        .join(" ");
-      checks.push({
-        name: id,
-        status: "unproven",
-        note,
-      });
+      if (projection) {
+        checks.push({
+          name: projectedCheckName(id, `Warning finding ${index + 1}`),
+          status: "unproven",
+          note: "Reported as a warning finding in the attached conformance report.",
+        });
+      } else {
+        const note = [findingPath ? `${findingPath}: ${message}` : message, fix ? `Fix: ${fix}` : ""]
+          .filter(Boolean)
+          .join(" ");
+        checks.push({
+          name: id ?? "Conformance warning",
+          status: "unproven",
+          note,
+        });
+      }
     }
   }
   const rawChecks = record.checks ?? record.cases ?? record.results ?? record.conformance;
@@ -349,22 +406,46 @@ function normalizeConformance(raw: unknown, label: string): { schema: "rebel.con
     if (rawChecks.length > 0 && rawChecks.every((item) => typeof item === "string")) {
       for (const [index, item] of rawChecks.entries()) {
         const name = needString(item, `${label}.checks[${index}]`);
-        checks.push({ name, status: "performed", note: "Reported as executed in the attached conformance report." });
+        checks.push({
+          name: projection ? projectedCheckName(name, `Check ${index + 1}`) : name,
+          status: "performed",
+          note: "Reported as executed in the attached conformance report.",
+        });
       }
     } else {
       for (const [index, item] of rawChecks.entries()) {
         const context = `${label}.checks[${index}]`;
         need(isRecord(item), `${context}: check must be an object`);
-        const name = needString(item.name ?? item.title ?? item.id, `${context}.name`);
-        const statusRaw = item.status ?? item.result;
-        const status = optionalString(statusRaw, `${context}.status`) ?? "unproven";
-        need(!/^(?:fail|failed|error)$/iu.test(status), `${context}: conformance check failed: ${name}`);
-        const note = optionalString(item.note ?? item.description, `${context}.note`) ?? "";
-        checks.push({ name, status, note });
+        const rawName = needString(item.name ?? item.title ?? item.id, `${context}.name`);
+        if (projection) {
+          const status = projectedCheckStatus(item.status ?? item.result, context);
+          checks.push({
+            name: projectedCheckName(rawName, `Check ${index + 1}`),
+            status,
+            note: "Projected check status from the attached conformance report; freeform notes omitted.",
+          });
+        } else {
+          const status = optionalString(item.status ?? item.result, `${context}.status`) ?? "unproven";
+          need(!/^(?:fail|failed|error)$/iu.test(status), `${context}: conformance check failed: ${rawName}`);
+          const note = optionalString(item.note ?? item.description, `${context}.note`) ?? "";
+          checks.push({ name: rawName, status, ...(note ? { note } : {}) });
+        }
       }
     }
   }
-  if (unprovenEntries && warningFindingChecks === 0) {
+  if (projection) {
+    if (unprovenEntries) {
+      for (const [index, entry] of unprovenEntries.entries()) {
+        const recordEntry = entry as Record<string, unknown>;
+        const id = optionalString(recordEntry.id, `${label}: unproven[${index}].id`);
+        checks.push({
+          name: projectedCheckName(id, `Unproven item ${index + 1}`),
+          status: "unproven",
+          note: "Reported as an unproven item in the attached conformance report.",
+        });
+      }
+    }
+  } else if (unprovenEntries && warningFindingChecks === 0) {
     for (const [index, entry] of unprovenEntries.entries()) {
       const context = `${label}: unproven[${index}]`;
       const recordEntry = entry as Record<string, unknown>;
@@ -387,7 +468,29 @@ function normalizeConformance(raw: unknown, label: string): { schema: "rebel.con
   need(hasRecognisedInput, `${label}: conformance file has no checks or report fields`);
 
   const unprovenChecks = checks.filter((check) => UNPROVEN_STATUS.test(check.status)).length;
-  if (declaredUnprovenCount > 0 || unprovenChecks > 0) {
+  if (projection) {
+    const unresolvedCount = Math.max(declaredUnprovenCount, unprovenEntries?.length ?? 0);
+    if (unresolvedCount > 0 || warningFindingChecks > 0) {
+      const parts: string[] = [];
+      if (unresolvedCount > 0) {
+        parts.push(`${unresolvedCount} item${unresolvedCount === 1 ? "" : "s"} reported unproven`);
+      }
+      if (warningFindingChecks > 0) {
+        parts.push(`${warningFindingChecks} warning finding${warningFindingChecks === 1 ? "" : "s"}`);
+      }
+      checks.push({
+        name: "Release verification summary",
+        status: "unproven",
+        note: `${parts.join(" and ")} remain unresolved; the attached report does not establish full verification.`,
+      });
+    } else if (reportOk === true) {
+      checks.push({
+        name: "Release verification summary",
+        status: "pass",
+        note: "The attached report is marked ok with no unproven findings or warnings.",
+      });
+    }
+  } else if (declaredUnprovenCount > 0 || unprovenChecks > 0) {
     const count = Math.max(declaredUnprovenCount, unprovenChecks);
     checks.push({
       name: "Release verification summary",
@@ -726,9 +829,11 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
         product.capabilities = { file: staged };
       }
       if (rawInput.conformance !== undefined) {
+        const conformanceProjection = parseConformanceReference(rawInput.conformance, `${id}.conformance`);
         const verified = readInputFile(rawInput.conformance, "conformance", `${id}.conformance`);
         const value = parseJsonStrict(verified.text, (rawInput.conformance as Record<string, unknown>).file as string);
-        const normalized = normalizeConformance(value, `${id}.conformance`);
+        assertNoPrivateMarkers(value, `${id}.conformance`);
+        const normalized = normalizeConformance(value, `${id}.conformance`, conformanceProjection);
         if (audience === "public-builder") assertPublicSafe(normalized, `${id}.conformance`);
         const staged = stageName(id, "conformance.json");
         addStaged(files, staged, `${JSON.stringify(normalized, null, 2)}\n`, `${id}.conformance`);
@@ -763,6 +868,7 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
       const packageFile = packageRef.file as string;
       const pkg = parseJsonStrict(packageVerified.text, packageFile);
       need(isRecord(pkg), `${id}: plugin package manifest must be an object`);
+      assertNoPrivateMarkers(pkg, `${id}.packageManifest`);
       const packageName = needString(pkg.name, `${id}.packageManifest.name`);
       const packageVersion = needString(pkg.version, `${id}.packageManifest.version`);
       need(
@@ -787,9 +893,11 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
       const stagedCapabilities = stageName(id, "capabilities.json");
       addStaged(files, stagedCapabilities, `${JSON.stringify(capabilitiesValue, null, 2)}\n`, `${id}.capabilities`);
 
+      const conformanceProjection = parseConformanceReference(conformanceRef, `${id}.conformance`);
       const conformanceVerified = readInputFile(conformanceRef, "conformance", `${id}.conformance`);
       const conformanceRaw = parseJsonStrict(conformanceVerified.text, conformanceRef.file as string);
-      const normalizedConformance = normalizeConformance(conformanceRaw, `${id}.conformance`);
+      assertNoPrivateMarkers(conformanceRaw, `${id}.conformance`);
+      const normalizedConformance = normalizeConformance(conformanceRaw, `${id}.conformance`, conformanceProjection);
       if (audience === "public-builder") assertPublicSafe(normalizedConformance, `${id}.conformance`);
       const stagedConformance = stageName(id, "conformance.json");
       addStaged(files, stagedConformance, `${JSON.stringify(normalizedConformance, null, 2)}\n`, `${id}.conformance`);

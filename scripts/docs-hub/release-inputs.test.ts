@@ -471,6 +471,342 @@ describe("offline release input adapter", () => {
     expect(mirroredSummary.note).toContain("1 item");
   });
 
+  test("allows OpenAPI Schema Object property named visibility only in genuine property maps", () => {
+    const makeDoc = (
+      visibilitySchema: unknown = { type: "string", enum: ["public", "private"] },
+      topLevelExtra: Record<string, unknown> = {},
+    ) =>
+      `${JSON.stringify(
+        {
+          openapi: "3.1.0",
+          info: { title: "Notes HTTP API", version: "1.0.0" },
+          "x-surface": "http",
+          ...topLevelExtra,
+          paths: {
+            "/v1/visible": {
+              get: {
+                operationId: "getVisible",
+                summary: "Read visibility",
+                responses: { "200": { description: "ok" } },
+              },
+            },
+          },
+          components: {
+            securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } },
+            schemas: {
+              conv: {
+                type: "object",
+                properties: {
+                  conversations: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: {
+                        visibility: visibilitySchema,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`;
+    const buildWithDoc = (doc: string) => {
+      const workspace = buildServiceWorkspace();
+      const manifest = refreshChecksums(workspace, { "notes.openapi.json": doc });
+      return writeManifest(workspace.dir, manifest);
+    };
+
+    const good = buildWithDoc(makeDoc());
+    const staged = path.join(tempDir("release-inputs-visibility-stage-"), "input");
+    materializeReleaseInputs(good, staged);
+    const stagedSpec = JSON.parse(readFileSync(path.join(staged, "notes/specs/http.openapi.json"), "utf8"));
+    expect(stagedSpec.components.schemas.conv.properties.conversations.items.properties.visibility).toEqual({
+      type: "string",
+      enum: ["public", "private"],
+    });
+
+    const malformedValue = buildWithDoc(makeDoc("private"));
+    expectFailure(/visibility/iu, () =>
+      materializeReleaseInputs(malformedValue, path.join(tempDir(), "stage")),
+    );
+
+    const internalInSubtree = buildWithDoc(makeDoc({ type: "string", "x-internal": true }));
+    expectFailure(/internal/iu, () =>
+      materializeReleaseInputs(internalInSubtree, path.join(tempDir(), "stage")),
+    );
+
+    const markerInSchema = buildWithDoc(makeDoc({ type: "string", visibility: "private" }));
+    expectFailure(/visibility/iu, () =>
+      materializeReleaseInputs(markerInSchema, path.join(tempDir(), "stage")),
+    );
+
+    const nonSchemaProperties = buildWithDoc(
+      makeDoc(undefined, { "x-meta": { properties: { visibility: { type: "string" } } } }),
+    );
+    expectFailure(/visibility/iu, () =>
+      materializeReleaseInputs(nonSchemaProperties, path.join(tempDir(), "stage")),
+    );
+
+    const directMarker = buildWithDoc(makeDoc(undefined, { "x-visibility": "private" }));
+    expectFailure(/visibility/iu, () =>
+      materializeReleaseInputs(directMarker, path.join(tempDir(), "stage")),
+    );
+  });
+
+  test("rejects private markers in raw capabilities and conformance before normalising", () => {
+    const markerPackage = buildPluginWorkspace({
+      packageOverrides: {
+        capabilities: {
+          version: 1,
+          capabilities: [
+            { id: "leak", label: "Leak", summary: "Leak", status: "Declared", visibility: "private" },
+          ],
+        },
+      },
+    });
+    expectFailure(/visibility/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(markerPackage.dir, markerPackage.manifest),
+        path.join(tempDir(), "stage"),
+      ),
+    );
+
+    const actionMarker = buildPluginWorkspace({
+      packageOverrides: {
+        capabilities: {
+          version: 1,
+          actions: [{ id: "widget.publish", effect: "notify", description: "Publish.", visibility: "private" }],
+        },
+      },
+    });
+    expectFailure(/visibility/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(actionMarker.dir, actionMarker.manifest),
+        path.join(tempDir(), "stage"),
+      ),
+    );
+
+    const markerConformance = buildPluginWorkspace({
+      conformance: {
+        ok: true,
+        unproven: [],
+        findings: [],
+        checks: [{ name: "T0.manifest", status: "performed", visibility: "private" }],
+      },
+    });
+    expectFailure(/visibility/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(markerConformance.dir, markerConformance.manifest),
+        path.join(tempDir(), "stage"),
+      ),
+    );
+
+    const markerUnproven = buildPluginWorkspace({
+      conformance: {
+        ok: true,
+        unproven: [{ id: "T1.case", reason: "Not run.", visibility: "private" }],
+        findings: [],
+        checks: [],
+      },
+    });
+    expectFailure(/visibility/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(markerUnproven.dir, markerUnproven.manifest),
+        path.join(tempDir(), "stage"),
+      ),
+    );
+
+    const projectedMarker = buildPluginWorkspace({
+      conformance: {
+        ok: true,
+        unproven: [],
+        findings: [],
+        checks: [{ name: "T0.manifest", status: "performed", "x-internal": true }],
+      },
+    });
+    const projectedManifest = structuredClone(projectedMarker.manifest) as any;
+    projectedManifest.inputs[0].conformance.projection = {
+      mode: "public-check-statuses",
+      approved: true,
+      approval: "projection-review-1",
+    };
+    expectFailure(/internal/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(projectedMarker.dir, projectedManifest),
+        path.join(tempDir(), "stage"),
+      ),
+    );
+
+    const textualMarker = buildPluginWorkspace({
+      conformance: {
+        ok: true,
+        unproven: [],
+        findings: [],
+        checks: [{ name: "T0.manifest", status: "performed", note: "Recorded visibility: private for this row." }],
+      },
+    });
+    const textualMarkerManifest = structuredClone(textualMarker.manifest) as any;
+    textualMarkerManifest.inputs[0].conformance.projection = {
+      mode: "public-check-statuses",
+      approved: true,
+      approval: "projection-review-text",
+    };
+    expectFailure(/visibility/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(textualMarker.dir, textualMarkerManifest),
+        path.join(tempDir(), "stage"),
+      ),
+    );
+
+    const schemaPropertyPackage = buildPluginWorkspace({
+      packageOverrides: {
+        capabilities: {
+          version: 1,
+          actions: [
+            {
+              id: "widget.publish",
+              effect: "notify",
+              description: "Publish a widget.",
+              input: {
+                type: "object",
+                properties: {
+                  visibility: { type: "string", enum: ["public", "private"] },
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+    const schemaResult = loadReleaseInputs(
+      writeManifest(schemaPropertyPackage.dir, schemaPropertyPackage.manifest),
+    );
+    expect(schemaResult.profile.products[0].id).toBe("widget");
+  });
+
+  test("projects approved public conformance to safe statuses without freeform notes", () => {
+    const unsafeConformance = {
+      ok: true,
+      unproven: [
+        {
+          id: "T1.unresolved",
+          path: "crates/secret/src/lib.rs",
+          reason: "Internal reason at /workspaces/secret/project.",
+          fix: "Run cargo test -p secret.",
+        },
+        { id: "T1.other", reason: "Another private note from scripts/private.sh." },
+      ],
+      findings: [
+        {
+          id: "T2.warning",
+          level: "warning",
+          path: "docs/reference/secret.md",
+          message: "Leak /home/person/file and https://github.com/org/repo/blob/main/x.",
+          fix: "Fix src/secret.ts.",
+        },
+        {
+          id: "T2.other-warning",
+          level: "warning",
+          path: "scripts/private.sh",
+          message: "More secret note from /home/person/file.",
+        },
+      ],
+      checks: [
+        { name: "T0.manifest", status: "pass", note: "Checked crates/foo/bar." },
+        { name: "T0.manifest-two", status: "performed" },
+      ],
+    };
+
+    const noProjection = buildPluginWorkspace({ conformance: unsafeConformance });
+    expectFailure(/internal source path|local filesystem|internal verification command/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(noProjection.dir, noProjection.manifest),
+        path.join(tempDir(), "stage"),
+      ),
+    );
+
+    const workspace = buildPluginWorkspace({ conformance: unsafeConformance });
+    const baseManifest = workspace.manifest as any;
+    for (const badProjection of [
+      { mode: "public-check-statuses", approval: "reference" },
+      { mode: "public-check-statuses", approved: false, approval: "reference" },
+      { mode: "public-check-statuses", approved: true, approval: " " },
+      { mode: "all-notes", approved: true, approval: "reference" },
+      { mode: "public-check-statuses", approved: true, approval: "reference", extra: true },
+    ]) {
+      const bad = structuredClone(baseManifest);
+      bad.inputs[0].conformance.projection = badProjection;
+      expectFailure(/projection|approval|mode|unsupported field/iu, () =>
+        materializeReleaseInputs(writeManifest(workspace.dir, bad), path.join(tempDir(), "stage")),
+      );
+    }
+
+    const manifest = structuredClone(baseManifest);
+    manifest.inputs[0].conformance.projection = {
+      mode: "public-check-statuses",
+      approved: true,
+      approval: "projection-review-2",
+    };
+    const stage = path.join(tempDir("release-inputs-projection-stage-"), "input");
+    const site = path.join(tempDir("release-inputs-projection-site-"), "site");
+    const result = buildReleaseDocsHub(writeManifest(workspace.dir, manifest), stage, site);
+    const projectedText = readFileSync(path.join(stage, "widget/conformance.json"), "utf8");
+    const projected = JSON.parse(projectedText);
+    expect(projected.schema).toBe("rebel.conformance/v1");
+    expect(projected.checks.map((check: any) => [check.name, check.status])).toEqual([
+      ["T2.warning", "unproven"],
+      ["T2.other-warning", "unproven"],
+      ["T0.manifest", "pass"],
+      ["T0.manifest-two", "performed"],
+      ["T1.unresolved", "unproven"],
+      ["T1.other", "unproven"],
+      ["Release verification summary", "unproven"],
+    ]);
+    const summary = projected.checks.find((check: any) => check.name === "Release verification summary");
+    expect(summary.note).toContain("2 items reported unproven");
+    expect(summary.note).toContain("2 warning findings");
+    for (const secret of [
+      "crates/secret",
+      "workspaces/secret",
+      "cargo test",
+      "scripts/private.sh",
+      "docs/reference/secret.md",
+      "https://github.com/org/repo",
+      "/home/person/file",
+      "More secret note",
+      "Another private note",
+    ]) {
+      expect(projectedText).not.toContain(secret);
+    }
+    for (const check of projected.checks) {
+      expect(check.note).not.toMatch(/crates\/|scripts\/|docs\/|workspaces\/|github\.com|NEEDS_SIGN_IN|factory\//iu);
+    }
+    const pluginHtml = readFileSync(path.join(site, "products/widget/index.html"), "utf8");
+    expect(pluginHtml).toContain("T2.warning");
+    expect(pluginHtml).toContain("T1.unresolved");
+    expect(pluginHtml).toContain("Release verification summary");
+    expect(pluginHtml).not.toMatch(/crates\/secret|docs\/reference\/secret|scripts\/private|workspaces\/secret|github\.com\/org\/repo/iu);
+    expect(result.profile.audience).toBe("public-builder");
+  });
+
+  test("normalises conformance checks with absent notes for the existing loader", () => {
+    const workspace = buildPluginWorkspace({
+      conformance: {
+        checks: [{ name: "T0.manifest", status: "pass" }],
+      },
+    });
+    const stage = path.join(tempDir("release-inputs-empty-note-stage-"), "input");
+    const site = path.join(tempDir("release-inputs-empty-note-site-"), "site");
+    buildReleaseDocsHub(writeManifest(workspace.dir, workspace.manifest), stage, site);
+    const staged = JSON.parse(readFileSync(path.join(stage, "widget/conformance.json"), "utf8"));
+    expect(staged.checks[0]).toEqual({ name: "T0.manifest", status: "pass" });
+    expect(readFileSync(path.join(site, "products/widget/index.html"), "utf8")).toContain("T0.manifest");
+  });
+
   test("omits empty capability summaries for sparse plugin methods", () => {
     const workspace = buildPluginWorkspace({
       packageOverrides: {

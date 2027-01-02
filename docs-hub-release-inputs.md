@@ -115,6 +115,25 @@ The package manifest must be a JSON object with `name`, `version` and `capabilit
 
 Conformance accepts the existing `rebel.conformance/v1` checks array and the plugin report shape with `ok`, `findings`, `checks` and optional `unproven`, where `unproven` may be a non-negative count or an array of unproven entries with `id`, `path`, `reason` and optional `fix`. Failed checks and error findings are refused. Warning findings, a positive `unproven` count, a non-empty `unproven` array and unproven-like statuses such as `unproven`, `unverified`, `skipped`, `pending`, `unknown` or `conditional` remain visible as `unproven` checks and add a `Release verification summary` row with status `unproven`. A passing summary is recorded only when the report is explicitly `ok` with no unproven items or warnings. The adapter never upgrades an unproven result to verified.
 
+### Approved public conformance projection
+
+Released plugin conformance reports often include freeform source notes, paths and fix text that are not safe for a public audience. A conformance reference may opt in to a minimal public status projection with its own explicit approval:
+
+```json
+"conformance": {
+  "file": "conformance.json",
+  "projection": {
+    "mode": "public-check-statuses",
+    "approved": true,
+    "approval": "release-review-projection-reference"
+  }
+}
+```
+
+The projection requires `mode: "public-check-statuses"`, `approved: true` and a non-empty `approval` reference. Missing, false or malformed approval and unknown fields are refused. When approved, the projection preserves each warning finding and each unproven item as an individual `unproven` check row, preserves raw check statuses, and records the unresolved item and warning finding counts in the summary. It replaces every check note with fixed safe text and omits all freeform messages, paths, reasons, fixes, commands and descriptions. Unsafe check names are replaced with positional labels. Without projection approval, the original normalisation and public-safety rejection of unsafe freeform notes remain unchanged.
+
+Conformance inputs are scanned for private markers before normalisation or projection. A raw `visibility` or `x-visibility` marker that is not exactly `public`, an `x-internal: true` marker, a witness key or an inline non-public visibility marker is refused even when the projected output would omit the field.
+
 ## Audience isolation
 
 Public and private release sources are never mixed in one profile:
@@ -123,7 +142,7 @@ Public and private release sources are never mixed in one profile:
 - `private-engineering` requires every input to have `visibility: private`;
 - a manifest that combines both visibilities is refused before any output is written.
 
-`public-builder` also applies the existing public-safety scan to every staged document, feature matrix, capability list, conformance file, cookbook and profile. Private markers, source paths, witnesses and verification gates remain confined to `private-engineering`.
+`public-builder` also applies the existing public-safety scan to every staged document, feature matrix, capability list, conformance file, cookbook and profile. Private markers, source paths, witnesses and verification gates remain confined to `private-engineering`. In a genuine OpenAPI 3.1 document, a property named `visibility` inside a Schema Object `properties` map may hold an object Schema Object, such as a conversation visibility enum; the subtree is still scanned normally. Everywhere else `visibility` and `x-visibility` must be the exact string `public`, `x-internal: true` is refused, and malformed `visibility` property values fail closed.
 
 ## Commands and API
 
@@ -145,6 +164,6 @@ Run the offline tests with:
 bun test scripts/docs-hub/release-inputs.test.ts
 ```
 
-The tests create synthetic service and plugin workspaces, verify successful staging and rendering through the existing generator, and cover missing approval, checksum mismatches, malformed checksum files, path traversal, remote paths, symbolic links, duplicate keys, public and private mixing, surface conflicts, public leaks, plugin manifest and conformance failures, unproven display and non-zero CLI exits.
+The tests create synthetic service and plugin workspaces, verify successful staging and rendering through the existing generator, and cover missing approval, checksum mismatches, malformed checksum files, path traversal, remote paths, symbolic links, duplicate keys, public and private mixing, surface conflicts, public leaks, plugin manifest and conformance failures, unproven display, raw private marker rejection, approved conformance projection negatives and non-zero CLI exits.
 
 This adapter accepts local JSON OpenAPI 3.1 documents and JSON metadata only. It does not unpack archives, convert YAML specifications, verify signatures or certificates, query live deployments, or publish releases. The approved manifest and its SHA-256 digests are the trust anchor for the selected local files.

@@ -173,7 +173,7 @@ A product may point `faces` at a JSON file with schema `rebel.faces/v1`. The fil
 
 ## Conformance honesty
 
-`conformance` files accept checks arrays and plugin report shapes with `ok`, `unproven`, `findings` and `checks`. A failed check, error finding, `ok: false` or positive `unproven` count stays visible and makes the report ineligible as proof. Passing checks are report statuses only; they never set the independent proof axis to Verified.
+`conformance` files accept checks arrays and plugin report shapes with `ok`, `unproven`, `findings` and `checks`. A failed check, error finding, `ok: false` or positive `unproven` count stays visible and makes the report ineligible as proof. Passing checks are report statuses only; they never set the independent proof axis to Verified. Offline release inputs may opt in to an explicitly approved public status projection that preserves individual unproven and warning counts while omitting all freeform source notes; see [offline release inputs](../docs-hub-release-inputs.md).
 
 ## Theme and offline assets
 
@@ -193,7 +193,7 @@ It stays stable when a document omits `operationId`. Local JSON Pointer referenc
 
 `public-builder` validates every input before rendering and fails closed when it sees:
 
-- a product, feature row, cookbook or other input whose `visibility` or `x-visibility` is not exactly `"public"` when present;
+- a product, feature row, cookbook or other input whose `visibility` or `x-visibility` is not exactly `"public"` when present; the only exception is a property named `visibility` whose value is an object Schema Object inside a genuine OpenAPI Schema Object `properties` map, whose subtree is still scanned normally;
 - `x-internal: true`, any `witness`/`witnesses` key with content, or any feature gate/verification command;
 - internal source paths (including `./` and bracket/assignment prefixes), local filesystem paths, repository blob/commit/tree links, raw GitHub links or full commit hashes;
 - duplicate JSON keys or symlinks that escape the input directory.
