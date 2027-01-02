@@ -687,12 +687,19 @@ function renderShell(site: LoadedSite, page: { title: string; description: strin
   const brand = site.profile.brand;
   const canonical = `${brand.docsUrl}${page.canonicalPath === "/" ? "/" : page.canonicalPath}`;
   const logo = brand.logoText || brand.name;
-  const navItems: ReadonlyArray<{ readonly href: string; readonly label: string; readonly key: string }> = [
-    { href: "/", label: "Overview", key: "home" },
-    { href: "/operations/", label: "Operations", key: "operations" },
-    { href: "/matrix/", label: "Feature matrix", key: "matrix" },
-    { href: "/llms.txt", label: "llms.txt", key: "llms" },
-  ];
+  const isCustomer = site.profile.audience === "customer";
+  const navItems: ReadonlyArray<{ readonly href: string; readonly label: string; readonly key: string }> = isCustomer
+    ? [
+        { href: "/", label: "Overview", key: "home" },
+        { href: "/limitations/", label: "Limitations", key: "limitations" },
+        { href: "/llms.txt", label: "llms.txt", key: "llms" },
+      ]
+    : [
+        { href: "/", label: "Overview", key: "home" },
+        { href: "/operations/", label: "Operations", key: "operations" },
+        { href: "/matrix/", label: "Feature matrix", key: "matrix" },
+        { href: "/llms.txt", label: "llms.txt", key: "llms" },
+      ];
   const nav = navItems
     .map((item) => `<a href="${item.href}"${item.key === page.active ? ' aria-current="page"' : ""}>${escapeHtml(item.label)}</a>`)
     .join("\n        ");
@@ -711,7 +718,7 @@ function renderShell(site: LoadedSite, page: { title: string; description: strin
   <link rel="preload" href="/assets/fonts/InterVariable-Latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/OpenMono-Regular-Latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/hub.css">
-  <link rel="stylesheet" href="/assets/brand.css">
+  <link rel="stylesheet" href="/assets/brand.css">${isCustomer ? `\n  <link rel="stylesheet" href="/assets/customer.css">` : ""}
   <script src="/assets/theme.js"></script>
   <script src="/assets/hub.js" defer></script>
 </head>
@@ -739,12 +746,16 @@ ${page.body}
       <span>${escapeHtml(brand.domain)}</span>
     </div>
     <div class="footer-links">
-      <a href="/">Overview</a>
+      ${isCustomer
+        ? `<a href="/">Overview</a>
+      <a href="/limitations/">Limitations</a>
+      <a href="/llms.txt">llms.txt</a>`
+        : `<a href="/">Overview</a>
       <a href="/operations/">Operations</a>
       <a href="/matrix/">Feature matrix</a>
       <a href="/llms.txt">llms.txt</a>
       <a href="/downloads/api.csv">api.csv</a>
-      <a href="/downloads/features.csv">features.csv</a>
+      <a href="/downloads/features.csv">features.csv</a>`}
     </div>
   </footer>
 </body>
@@ -1252,12 +1263,293 @@ function renderPolicyText(value: unknown): string {
   return String(value);
 }
 
+function renderCustomerHome(site: LoadedSite): string {
+  const brand = site.profile.brand;
+  const totals = { outcomes: 0, setup: 0, examples: 0, limitations: 0 };
+  for (const product of site.products) {
+    const content = product.customer;
+    if (!content) continue;
+    totals.outcomes += content.outcomes.length;
+    totals.setup += content.setup.length;
+    totals.examples += content.examples.length;
+    totals.limitations += content.limitations.length;
+  }
+  const productCards = site.products
+    .map((product) => {
+      const content = product.customer!;
+      const outcomeItems = content.outcomes
+        .slice(0, 3)
+        .map((outcome) => `<li>${escapeHtml(outcome.title)}</li>`)
+        .join("");
+      const more = content.outcomes.length > 3 ? `<li class="muted">And ${content.outcomes.length - 3} more</li>` : "";
+      return `<article class="product-card">
+  <div class="card-badges"><span class="badge">${escapeHtml(product.profile.kind)}</span><span class="badge">${escapeHtml(product.profile.tag)}</span></div>
+  <h2><a href="/products/${escapeHtml(product.profile.id)}/">${escapeHtml(product.profile.name)}</a></h2>
+  <p>${escapeHtml(product.profile.summary)}</p>
+  <ul class="spec-list">${outcomeItems}${more}</ul>
+  <div class="card-stats">
+    <span>${plural(content.outcomes.length, "outcome")}</span>
+    <span>${plural(content.examples.length, "example")}</span>
+    <span>${plural(content.limitations.length, "limitation")}</span>
+  </div>
+  <a class="button" href="/products/${escapeHtml(product.profile.id)}/">Open guide</a>
+</article>`;
+    })
+    .join("\n");
+  return `<section class="hero">
+  <p class="eyebrow">Customer guide</p>
+  <h1>${escapeHtml(brand.name)}</h1>
+  <p class="lead">${escapeHtml(brand.tagline || "Approved outcomes, setup, examples and limitations for the selected products.")}</p>
+  <div class="stats">
+    <div><strong>${site.products.length}</strong><span>products</span></div>
+    <div><strong>${totals.outcomes}</strong><span>outcomes</span></div>
+    <div><strong>${totals.examples}</strong><span>examples</span></div>
+    <div><strong>${totals.limitations}</strong><span>limitations</span></div>
+  </div>
+  <div class="hero-actions">
+    <a class="button" href="/limitations/">Read limitations</a>
+    <a class="button button-secondary" href="/llms.txt">llms.txt</a>
+  </div>
+</section>
+<section class="section">
+  <div class="section-head"><h2>Products</h2><p>Approved customer material for each selected product.</p></div>
+  <div class="product-grid">
+${productCards}
+  </div>
+</section>`;
+}
+
+function renderCustomerProductPage(site: LoadedSite, product: LoadedProduct): string {
+  const content = product.customer!;
+  const outcomeTitles = new Map(content.outcomes.map((outcome) => [outcome.id, outcome.title]));
+  const outcomes = content.outcomes
+    .map(
+      (outcome) => `<article class="customer-item" id="outcome-${slug(outcome.id)}">
+    <div class="customer-head"><h3>${escapeHtml(outcome.title)}</h3>${outcome.status ? `<span class="badge">${escapeHtml(outcome.status)}</span>` : ""}</div>
+    <p>${escapeHtml(outcome.summary)}</p>
+  </article>`,
+    )
+    .join("\n    ");
+  let setupIndex = 0;
+  let exampleIndex = 0;
+  const setup = content.setup
+    .map((item) => {
+      setupIndex += 1;
+      const target = `customer-setup-example-${setupIndex}`;
+      const exampleHtml = item.example
+        ? `<div class="code-box"><div class="code-head"><span>Example</span><button type="button" class="copy-btn" data-copy-target="${escapeHtml(target)}">Copy</button></div><pre><code id="${escapeHtml(target)}">${escapeHtml(item.example)}</code></pre></div>`
+        : "";
+      return `<article class="customer-item" id="setup-${setupIndex}">
+    <h3>${escapeHtml(item.title)}</h3>
+    ${item.summary ? `<p>${escapeHtml(item.summary)}</p>` : ""}
+    <ol class="customer-steps">${item.steps.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>
+    ${exampleHtml}
+  </article>`;
+    })
+    .join("\n    ");
+  const examples = content.examples
+    .map((item) => {
+      exampleIndex += 1;
+      const target = `customer-example-${exampleIndex}`;
+      const meta: string[] = [];
+      if (item.setup) meta.push(`<span><strong>Needs:</strong> ${escapeHtml(item.setup)}</span>`);
+      if (item.outcome) {
+        const title = outcomeTitles.get(item.outcome) ?? item.outcome;
+        meta.push(
+          `<span><strong>Outcome:</strong> <a href="#outcome-${slug(item.outcome)}">${escapeHtml(title)}</a></span>`,
+        );
+      }
+      return `<article class="customer-item" id="example-${exampleIndex}">
+    <h3>${escapeHtml(item.title)}</h3>
+    ${item.summary ? `<p>${escapeHtml(item.summary)}</p>` : ""}
+    ${meta.length ? `<div class="customer-meta">${meta.join(" ")}</div>` : ""}
+    ${item.steps ? `<ol class="customer-steps">${item.steps.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>` : ""}
+    <div class="code-box"><div class="code-head"><span>Example</span><button type="button" class="copy-btn" data-copy-target="${escapeHtml(target)}">Copy</button></div><pre><code id="${escapeHtml(target)}">${escapeHtml(item.example)}</code></pre></div>
+  </article>`;
+    })
+    .join("\n    ");
+  const limitations = content.limitations
+    .map(
+      (item, index) => `<article class="customer-item" id="limitation-${escapeHtml(product.profile.id)}-${index + 1}">
+    <h3>${escapeHtml(item.title)}</h3>
+    <p>${escapeHtml(item.detail)}</p>
+  </article>`,
+    )
+    .join("\n    ");
+  const body = `<section class="page-head">
+  <p class="breadcrumb"><a href="/">${escapeHtml(site.profile.brand.name)}</a> / ${escapeHtml(product.profile.name)}</p>
+  <div class="card-badges"><span class="badge">${escapeHtml(product.profile.kind)}</span><span class="badge">${escapeHtml(product.profile.tag)}</span></div>
+  <h1>${escapeHtml(product.profile.name)}</h1>
+  <p class="lead">${escapeHtml(product.profile.summary)}</p>
+  <div class="stats">
+    <div><strong>${content.outcomes.length}</strong><span>outcomes</span></div>
+    <div><strong>${content.setup.length}</strong><span>setup guides</span></div>
+    <div><strong>${content.examples.length}</strong><span>examples</span></div>
+    <div><strong>${content.limitations.length}</strong><span>limitations</span></div>
+  </div>
+</section>
+<section class="section" id="outcomes">
+  <div class="section-head"><h2>Approved outcomes</h2><p>What this product does for approved customer use.</p></div>
+  <div class="customer-list">
+    ${outcomes}
+  </div>
+</section>
+<section class="section" id="setup">
+  <div class="section-head"><h2>Setup</h2><p>Prerequisites and steps for a working setup.</p></div>
+  <div class="customer-list">
+    ${setup}
+  </div>
+</section>
+<section class="section" id="examples">
+  <div class="section-head"><h2>Examples</h2><p>Approved examples with their setup conditions.</p></div>
+  <div class="customer-list">
+    ${examples}
+  </div>
+</section>
+<section class="section" id="limitations">
+  <div class="section-head"><h2>Limitations</h2><p>Known limits for this release. See the <a href="/limitations/">combined limitations page</a>.</p></div>
+  <div class="customer-list">
+    ${limitations}
+  </div>
+</section>`;
+  return renderShell(site, {
+    title: `${product.profile.name} | ${site.profile.brand.name}`,
+    description: product.profile.summary,
+    canonicalPath: `/products/${product.profile.id}/`,
+    body,
+    active: "product",
+  });
+}
+
+function renderCustomerLimitationsPage(site: LoadedSite): string {
+  const sections = site.products
+    .map((product) => {
+      const content = product.customer!;
+      const items = content.limitations
+        .map(
+          (item, index) => `<article class="customer-item" id="limitation-${escapeHtml(product.profile.id)}-${index + 1}">
+    <h3>${escapeHtml(item.title)}</h3>
+    <p>${escapeHtml(item.detail)}</p>
+  </article>`,
+        )
+        .join("\n    ");
+      return `<section class="section">
+  <div class="section-head"><h2><a href="/products/${escapeHtml(product.profile.id)}/">${escapeHtml(product.profile.name)}</a></h2><p>${escapeHtml(product.profile.summary)}</p></div>
+  <div class="customer-list">
+    ${items}
+  </div>
+</section>`;
+    })
+    .join("\n");
+  const count = site.products.reduce((total, product) => total + (product.customer?.limitations.length ?? 0), 0);
+  const body = `<section class="page-head">
+  <p class="eyebrow">Customer guide</p>
+  <h1>Limitations</h1>
+  <p class="lead">${plural(count, "known limitation")} across the selected products.</p>
+</section>
+${sections}`;
+  return renderShell(site, {
+    title: `Limitations | ${site.profile.brand.name}`,
+    description: `Known limitations for ${site.profile.brand.name}.`,
+    canonicalPath: "/limitations/",
+    body,
+    active: "limitations",
+  });
+}
+
+function renderCustomerLlms(site: LoadedSite): string {
+  const brand = site.profile.brand;
+  const lines: string[] = [`# ${llmsText(brand.name)}`, ""];
+  lines.push(llmsText(brand.tagline) || "Approved outcomes, setup, examples and limitations for the selected products.");
+  lines.push("");
+  lines.push(`Canonical: ${brand.docsUrl}/`);
+  lines.push("");
+  lines.push("## Products");
+  lines.push("");
+  for (const product of site.products) {
+    const content = product.customer!;
+    lines.push(`### ${llmsText(product.profile.name)} (${llmsText(product.profile.tag)})`);
+    lines.push("");
+    lines.push(llmsText(product.profile.summary));
+    lines.push("");
+    lines.push(`- [Product guide](products/${product.profile.id}/index.html)`);
+    lines.push("- Outcomes:");
+    for (const outcome of content.outcomes) {
+      const status = outcome.status ? ` (${llmsText(outcome.status)})` : "";
+      lines.push(`  - ${llmsText(outcome.id)} ${llmsText(outcome.title)}${status}. ${llmsText(outcome.summary)}`);
+    }
+    lines.push("- Setup:");
+    for (const item of content.setup) {
+      lines.push(`  - ${llmsText(item.title)}. ${llmsText(item.steps.join(" "))}`);
+    }
+    lines.push("- Examples:");
+    for (const item of content.examples) {
+      lines.push(`  - ${llmsText(item.title)}. ${llmsText(item.example)}`);
+    }
+    lines.push("- Limitations:");
+    for (const item of content.limitations) {
+      lines.push(`  - ${llmsText(item.title)}. ${llmsText(item.detail)}`);
+    }
+    lines.push("");
+  }
+  lines.push("## Indexes");
+  lines.push("");
+  lines.push("- [Overview](index.html)");
+  lines.push("- [Limitations](limitations/index.html)");
+  lines.push("- [llms.txt](llms.txt)");
+  lines.push("");
+  return lines.join("\n");
+}
+
+function addBrandAssets(files: Map<string, string | Uint8Array>, site: LoadedSite): void {
+  const brand = site.profile.brand;
+  files.set("assets/hub.css", readFileSync(path.join(ROOT, "docs-hub", "hub.css")));
+  files.set("assets/hub.js", readFileSync(path.join(ROOT, "docs-hub", "hub.js")));
+  files.set("assets/theme.js", readFileSync(path.join(ROOT, "docs-hub", "theme.js")));
+  files.set("assets/brand.css", renderBrandCss(brand, site.themeCss));
+  files.set("assets/brand-mark.svg", renderBrandMark(brand));
+  const fonts = [
+    "InterVariable.woff2",
+    "InterVariable-Latin.woff2",
+    "InterVariable-Italic.woff2",
+    "OpenMono-Regular.woff2",
+    "OpenMono-Regular-Latin.woff2",
+    "OpenMono-SemiBold.woff2",
+    "Inter-OFL.txt",
+    "OpenMono-OFL.txt",
+  ];
+  for (const font of fonts) {
+    files.set(`assets/fonts/${font}`, readFileSync(path.join(ROOT, "src", "assets", "fonts", font)));
+  }
+}
+
+function renderCustomerSite(site: LoadedSite): RenderedSite {
+  const files = new Map<string, string | Uint8Array>();
+  const brand = site.profile.brand;
+  files.set("index.html", renderShell(site, {
+    title: `${brand.name} | Customer guide`,
+    description: brand.tagline || `Approved outcomes, setup, examples and limitations for ${brand.name}.`,
+    canonicalPath: "/",
+    body: renderCustomerHome(site),
+    active: "home",
+  }));
+  files.set("limitations/index.html", renderCustomerLimitationsPage(site));
+  for (const product of site.products) {
+    files.set(`products/${product.profile.id}/index.html`, renderCustomerProductPage(site, product));
+  }
+  files.set("llms.txt", renderCustomerLlms(site));
+  addBrandAssets(files, site);
+  files.set("assets/customer.css", readFileSync(path.join(ROOT, "docs-hub", "customer.css")));
+  return { files };
+}
+
 export interface RenderedSite {
   readonly files: ReadonlyMap<string, string | Uint8Array>;
 }
 
 /** Render every file for a loaded site before anything touches the output directory. */
 export function renderSite(site: LoadedSite): RenderedSite {
+  if (site.profile.audience === "customer") return renderCustomerSite(site);
   const files = new Map<string, string | Uint8Array>();
   const brand = site.profile.brand;
   files.set("index.html", renderShell(site, {
@@ -1278,24 +1570,7 @@ export function renderSite(site: LoadedSite): RenderedSite {
   files.set("downloads/features.csv", renderFeaturesCsv(site));
   files.set("downloads/api.csv", renderApiCsv(site));
   files.set("llms.txt", renderLlms(site));
-  files.set("assets/hub.css", readFileSync(path.join(ROOT, "docs-hub", "hub.css")));
-  files.set("assets/hub.js", readFileSync(path.join(ROOT, "docs-hub", "hub.js")));
-  files.set("assets/theme.js", readFileSync(path.join(ROOT, "docs-hub", "theme.js")));
-  files.set("assets/brand.css", renderBrandCss(brand, site.themeCss));
-  files.set("assets/brand-mark.svg", renderBrandMark(brand));
-  const fonts = [
-    "InterVariable.woff2",
-    "InterVariable-Latin.woff2",
-    "InterVariable-Italic.woff2",
-    "OpenMono-Regular.woff2",
-    "OpenMono-Regular-Latin.woff2",
-    "OpenMono-SemiBold.woff2",
-    "Inter-OFL.txt",
-    "OpenMono-OFL.txt",
-  ];
-  for (const font of fonts) {
-    files.set(`assets/fonts/${font}`, readFileSync(path.join(ROOT, "src", "assets", "fonts", font)));
-  }
+  addBrandAssets(files, site);
   return { files };
 }
 

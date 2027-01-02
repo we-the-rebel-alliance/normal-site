@@ -13,7 +13,7 @@ import {
   type SpecDocument,
 } from "./openapi.ts";
 
-export type Audience = "public-builder" | "private-engineering";
+export type Audience = "customer" | "public-builder" | "private-engineering";
 export type ProductKind = "service" | "platform" | "plugin";
 export type Visibility = "public" | "private";
 
@@ -44,6 +44,45 @@ export interface CookbookProfile {
   readonly file: string;
 }
 
+export interface CustomerOutcome {
+  readonly id: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly status?: string;
+}
+
+export interface CustomerSetup {
+  readonly title: string;
+  readonly summary?: string;
+  readonly steps: readonly string[];
+  readonly example?: string;
+}
+
+export interface CustomerExample {
+  readonly title: string;
+  readonly summary?: string;
+  readonly example: string;
+  readonly setup?: string;
+  readonly outcome?: string;
+  readonly steps?: readonly string[];
+}
+
+export interface CustomerLimitation {
+  readonly title: string;
+  readonly detail: string;
+}
+
+export interface CustomerContent {
+  readonly schema: "rebel.customer-input/v1";
+  readonly approval: { readonly audience: "customer"; readonly approved: true };
+  readonly product: string;
+  readonly tag: string;
+  readonly outcomes: readonly CustomerOutcome[];
+  readonly setup: readonly CustomerSetup[];
+  readonly examples: readonly CustomerExample[];
+  readonly limitations: readonly CustomerLimitation[];
+}
+
 export interface ProductProfile {
   readonly id: string;
   readonly name: string;
@@ -57,6 +96,7 @@ export interface ProductProfile {
   readonly capabilities?: { readonly file: string };
   readonly conformance?: { readonly file: string };
   readonly cookbooks?: readonly CookbookProfile[];
+  readonly customer?: { readonly file: string };
 }
 
 export interface DocsProfile {
@@ -135,6 +175,7 @@ export interface LoadedProduct {
   readonly capabilities: readonly CapabilityView[];
   readonly conformance: readonly ConformanceView[];
   readonly cookbooks: readonly CookbookView[];
+  readonly customer?: CustomerContent;
 }
 
 export interface LoadedSite {
@@ -160,6 +201,17 @@ function need(condition: unknown, message: string): asserts condition {
 function needString(value: unknown, field: string): string {
   need(typeof value === "string" && value.trim() !== "", `Missing ${field}`);
   return value.trim();
+}
+
+function needExactKeys(
+  record: Record<string, unknown>,
+  allowed: readonly string[],
+  context: string,
+): void {
+  const allowedSet = new Set(allowed);
+  for (const key of Object.keys(record)) {
+    need(allowedSet.has(key), `${context}: unsupported field ${key}`);
+  }
 }
 
 function optionalString(value: unknown, field: string): string | undefined {
@@ -198,9 +250,20 @@ export function validateProfile(raw: unknown): DocsProfile {
   need(isRecord(raw), "Profile must be a JSON object");
   need(raw.schema === "rebel.docs-profile/v1", "Profile schema must be rebel.docs-profile/v1");
   const audience = raw.audience;
-  need(audience === "public-builder" || audience === "private-engineering", "Invalid audience");
+  need(
+    audience === "customer" || audience === "public-builder" || audience === "private-engineering",
+    "Invalid audience",
+  );
   const brandRaw = raw.brand;
   need(isRecord(brandRaw), "Missing brand");
+  if (audience === "customer") {
+    needExactKeys(raw, ["schema", "audience", "brand", "products"], "profile");
+    needExactKeys(
+      brandRaw,
+      ["id", "name", "domain", "docsUrl", "tagline", "accentHex", "logoText", "supportUrl", "themeCss"],
+      "brand",
+    );
+  }
   const brandId = needString(brandRaw.id, "brand.id");
   need(ID_PATTERN.test(brandId), `Invalid brand.id: ${brandId}`);
   const brandName = needString(brandRaw.name, "brand.name");
@@ -242,6 +305,27 @@ export function validateProfile(raw: unknown): DocsProfile {
     need(kind === "service" || kind === "platform" || kind === "plugin", `Invalid kind for ${id}`);
     const visibility = entry.visibility;
     need(visibility === "public" || visibility === "private", `Invalid visibility for ${id}`);
+    if (audience === "customer") {
+      needExactKeys(
+        entry,
+        ["id", "name", "kind", "tag", "visibility", "summary", "customer"],
+        `product ${id}`,
+      );
+      need(visibility === "public", `Customer profile refuses private product ${id}`);
+      const customerRaw = entry.customer;
+      need(isRecord(customerRaw), `Missing customer input for ${id}`);
+      needExactKeys(customerRaw, ["file"], `${id}.customer`);
+      return {
+        id,
+        name: needString(entry.name, `${id}.name`),
+        kind,
+        tag: needString(entry.tag, `${id}.tag`),
+        visibility,
+        summary: needString(entry.summary, `${id}.summary`),
+        specs: [],
+        customer: { file: needString(customerRaw.file, `${id}.customer.file`) },
+      };
+    }
     const specsRaw = entry.specs;
     need(Array.isArray(specsRaw), `Missing specs for ${id}`);
     const specIds = new Set<string>();
@@ -558,6 +642,47 @@ export function assertPublicSafe(value: unknown, context: string): void {
   walk(value, context);
 }
 
+/** Refuse other audience content, service internals and evidence in customer inputs. */
+export function assertCustomerSafe(value: unknown, context: string): void {
+  assertPublicSafe(value, context);
+  const patterns: ReadonlyArray<{ readonly regex: RegExp; readonly reason: string }> = [
+    { regex: /github\.com/iu, reason: "source evidence" },
+    { regex: /\bbloodproof\b/iu, reason: "proof evidence" },
+    { regex: /\b(?:private-engineering|public-builder)\b/iu, reason: "other audience marker" },
+    {
+      regex: /\b(?:witness|witnesses|verification gate|source path|source witness|internal source|internal evidence)\b/iu,
+      reason: "internal evidence",
+    },
+    { regex: /(?:^|[^a-z0-9_-])x-internal(?:[^a-z0-9_-]|$)/iu, reason: "internal marker" },
+  ];
+  const seen = new Set<unknown>();
+  const check = (text: string, field: string) => {
+    for (const { regex, reason } of patterns) {
+      need(!regex.test(text), `${context}: ${reason} in ${field}`);
+    }
+  };
+  const walk = (node: unknown, field: string) => {
+    if (typeof node === "string") {
+      check(node, field);
+      return;
+    }
+    if (typeof node !== "object" || node === null) return;
+    if (seen.has(node)) return;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => walk(item, `${field}[${index}]`));
+      seen.delete(node);
+      return;
+    }
+    for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
+      check(key, `${field}.<key>`);
+      walk(child, `${field}.${key}`);
+    }
+    seen.delete(node);
+  };
+  walk(value, context);
+}
+
 function cleanModes(value: unknown, context: string): string[] {
   if (value === undefined) return ["All"];
   if (typeof value === "string" && value.trim()) {
@@ -597,6 +722,119 @@ function collectOperationRefs(value: unknown, context: string): string[] {
     throw new Error(`${context}: invalid operation reference`);
   }
   return refs;
+}
+
+function loadCustomerContent(
+  inputDir: string,
+  product: ProductProfile,
+): CustomerContent {
+  const customerRef = product.customer;
+  need(customerRef, `Missing customer input for ${product.id}`);
+  const context = `${product.id}.customer`;
+  const { value } = readJsonFile(inputDir, customerRef.file, context);
+  assertCustomerSafe(value, context);
+  need(isRecord(value), `${context}: customer input must be an object`);
+  needExactKeys(
+    value,
+    ["schema", "approval", "product", "tag", "outcomes", "setup", "examples", "limitations"],
+    context,
+  );
+  need(value.schema === "rebel.customer-input/v1", `${context}: schema must be rebel.customer-input/v1`);
+  need(isRecord(value.approval), `${context}: missing explicit customer approval`);
+  needExactKeys(value.approval, ["audience", "approved"], `${context}.approval`);
+  need(
+    value.approval.audience === "customer" && value.approval.approved === true,
+    `${context}: customer approval requires audience customer and approved true`,
+  );
+  need(value.product === product.id, `${context}: customer input product does not match ${product.id}`);
+  need(value.tag === product.tag, `${context}: customer input tag does not match ${product.tag}`);
+
+  const outcomesRaw = value.outcomes;
+  need(Array.isArray(outcomesRaw) && outcomesRaw.length > 0, `${context}: outcomes must be a non-empty array`);
+  const outcomeIds = new Set<string>();
+  const outcomes: CustomerOutcome[] = outcomesRaw.map((entry, index) => {
+    const itemContext = `${context}.outcomes[${index}]`;
+    need(isRecord(entry), `${itemContext}: invalid outcome`);
+    needExactKeys(entry, ["id", "title", "summary", "status"], itemContext);
+    const id = needString(entry.id, `${itemContext}.id`);
+    need(ID_PATTERN.test(id), `${itemContext}: invalid outcome id ${id}`);
+    need(!outcomeIds.has(id), `${itemContext}: duplicate outcome id ${id}`);
+    outcomeIds.add(id);
+    const status = optionalString(entry.status, `${itemContext}.status`);
+    return {
+      id,
+      title: needString(entry.title, `${itemContext}.title`),
+      summary: needString(entry.summary, `${itemContext}.summary`),
+      ...(status ? { status } : {}),
+    };
+  });
+
+  const setupRaw = value.setup;
+  need(Array.isArray(setupRaw) && setupRaw.length > 0, `${context}: setup must be a non-empty array`);
+  const setup: CustomerSetup[] = setupRaw.map((entry, index) => {
+    const itemContext = `${context}.setup[${index}]`;
+    need(isRecord(entry), `${itemContext}: invalid setup`);
+    needExactKeys(entry, ["title", "summary", "steps", "example"], itemContext);
+    const stepsRaw = entry.steps;
+    need(Array.isArray(stepsRaw) && stepsRaw.length > 0, `${itemContext}: steps must be a non-empty array`);
+    const steps = stepsRaw.map((step, stepIndex) => needString(step, `${itemContext}.steps[${stepIndex}]`));
+    const summary = optionalString(entry.summary, `${itemContext}.summary`);
+    const example = optionalString(entry.example, `${itemContext}.example`);
+    return {
+      title: needString(entry.title, `${itemContext}.title`),
+      ...(summary ? { summary } : {}),
+      steps,
+      ...(example ? { example } : {}),
+    };
+  });
+
+  const examplesRaw = value.examples;
+  need(Array.isArray(examplesRaw) && examplesRaw.length > 0, `${context}: examples must be a non-empty array`);
+  const examples: CustomerExample[] = examplesRaw.map((entry, index) => {
+    const itemContext = `${context}.examples[${index}]`;
+    need(isRecord(entry), `${itemContext}: invalid example`);
+    needExactKeys(entry, ["title", "summary", "example", "setup", "outcome", "steps"], itemContext);
+    const summary = optionalString(entry.summary, `${itemContext}.summary`);
+    const setup = optionalString(entry.setup, `${itemContext}.setup`);
+    const outcome = optionalString(entry.outcome, `${itemContext}.outcome`);
+    if (outcome) need(outcomeIds.has(outcome), `${itemContext}: unresolved outcome ${outcome}`);
+    let steps: string[] | undefined;
+    if (entry.steps !== undefined) {
+      need(Array.isArray(entry.steps) && entry.steps.length > 0, `${itemContext}: steps must be a non-empty array`);
+      steps = entry.steps.map((step, stepIndex) => needString(step, `${itemContext}.steps[${stepIndex}]`));
+    }
+    return {
+      title: needString(entry.title, `${itemContext}.title`),
+      ...(summary ? { summary } : {}),
+      example: needString(entry.example, `${itemContext}.example`),
+      ...(setup ? { setup } : {}),
+      ...(outcome ? { outcome } : {}),
+      ...(steps ? { steps } : {}),
+    };
+  });
+
+  const limitationsRaw = value.limitations;
+  need(Array.isArray(limitationsRaw) && limitationsRaw.length > 0, `${context}: limitations must be a non-empty array`);
+  const limitations: CustomerLimitation[] = limitationsRaw.map((entry, index) => {
+    const itemContext = `${context}.limitations[${index}]`;
+    need(isRecord(entry), `${itemContext}: invalid limitation`);
+    needExactKeys(entry, ["title", "detail"], itemContext);
+    return {
+      title: needString(entry.title, `${itemContext}.title`),
+      detail: needString(entry.detail, `${itemContext}.detail`),
+    };
+  });
+
+  return {
+    schema: "rebel.customer-input/v1",
+    approval: { audience: "customer", approved: true },
+    product: product.id,
+    tag: product.tag,
+    outcomes,
+    setup,
+    examples,
+    limitations,
+  };
 }
 
 interface LoadedMatrixRaw {
@@ -999,6 +1237,7 @@ function loadThemeCss(inputDir: string, brand: BrandProfile, audience: Audience)
     "brand.themeCss must not reference an external CDN",
   );
   if (audience === "public-builder") assertPublicSafe(canonical, "brand.themeCss");
+  else if (audience === "customer") assertCustomerSafe(canonical, "brand.themeCss");
   return canonical;
 }
 
@@ -1011,8 +1250,29 @@ export function loadSite(profileRaw: unknown, inputDir: string): LoadedSite {
       need(product.visibility !== "private", `Public builder profile refuses private product ${product.id}`);
     }
     assertPublicSafe(profileRaw, "profile");
+  } else if (audience === "customer") {
+    assertCustomerSafe(profileRaw, "profile");
   }
   const themeCss = loadThemeCss(inputDir, profile.brand, audience);
+  if (audience === "customer") {
+    const products: LoadedProduct[] = profile.products.map((product) => ({
+      profile: product,
+      specs: [],
+      operations: [],
+      capabilities: [],
+      conformance: [],
+      cookbooks: [],
+      customer: loadCustomerContent(inputDir, product),
+    }));
+    return {
+      profile,
+      products,
+      operations: [],
+      operationIndex: indexOperations([]),
+      features: [],
+      themeCss,
+    };
+  }
   const products: LoadedProduct[] = profile.products.map((product) => {
     const loadedSpecs = product.specs.map((spec) => loadSpec(inputDir, product.id, spec, audience));
     const operations: Operation[] = [];

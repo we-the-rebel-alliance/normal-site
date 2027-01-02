@@ -1,0 +1,58 @@
+{
+  "schema": "rebel.customer-input/v1",
+  "approval": {
+    "audience": "customer",
+    "approved": true
+  },
+  "product": "identity",
+  "tag": "v0.0.12",
+  "outcomes": [
+    {
+      "id": "owner-sign-in",
+      "title": "Owner sign in",
+      "summary": "The first owner can sign in on a new deployment without an external directory.",
+      "status": "Available"
+    },
+    {
+      "id": "workspace-access",
+      "title": "Workspace access",
+      "summary": "Invited members can reach the projects assigned to their workspace.",
+      "status": "Limited"
+    }
+  ],
+  "setup": [
+    {
+      "title": "Start a single owner deployment",
+      "summary": "Use one instance and keep the owner credential in a private secret store.",
+      "steps": [
+        "Create a private configuration file and set the public issuer address.",
+        "Start the service and open the first owner setup page.",
+        "Store the owner credential in your secret manager before inviting members."
+      ],
+      "example": "ISSUER_URL=https://identity.example.invalid"
+    }
+  ],
+  "examples": [
+    {
+      "title": "Check service availability",
+      "summary": "Confirm the issuer is reachable before you invite members.",
+      "setup": "A running single owner deployment.",
+      "outcome": "owner-sign-in",
+      "steps": [
+        "Read the discovery address from your deployment notes.",
+        "Request the discovery document and confirm the issuer matches your address."
+      ],
+      "example": "curl -fsS https://identity.example.invalid/.well-known/openid-configuration"
+    }
+  ],
+  "limitations": [
+    {
+      "title": "Single owner setup",
+      "detail": "Organisation wide roles and directory sync are not part of this release."
+    },
+    {
+      "title": "Deployment owned",
+      "detail": "Your operator controls backups, upgrades and account recovery."
+    }
+  ]
+}
