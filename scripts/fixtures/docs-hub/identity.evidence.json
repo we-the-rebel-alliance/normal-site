@@ -3,25 +3,62 @@
   "records": [
     {
       "feature": "IDN-F-001",
-      "schema": "bloodproof.evidence-summary/v1",
-      "subject": "identity",
-      "acceptance_verdict": "accepted",
-      "tier": 2,
-      "anchors_passed": 12,
-      "anchors_applicable": 12
+      "summary": {
+        "schema": "bloodproof.evidence-summary/v1",
+        "subject": "identity",
+        "as_of_seq": 7,
+        "tip_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "commit_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "tree_oid": "cccccccccccccccccccccccccccccccccccccccc",
+        "catalog_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "lock1_status": "ready",
+        "acceptance_verdict": "accepted",
+        "tier": 2,
+        "anchors_passed": 12,
+        "anchors_applicable": 12,
+        "features_summary": {
+          "total": 6,
+          "active": 6,
+          "skeleton": 0,
+          "experimental": 0,
+          "deprecated": 0,
+          "removed": 0
+        }
+      }
     },
     {
       "feature": "IDN-F-002",
-      "schema": "bloodproof.evidence-summary/v1",
-      "subject": "identity",
-      "acceptance_verdict": "unverified"
+      "summary": {
+        "schema": "bloodproof.evidence-summary/v1",
+        "subject": "identity",
+        "as_of_seq": 0,
+        "tip_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "commit_sha": "",
+        "tree_oid": "",
+        "catalog_sha256": "",
+        "lock1_status": "unknown",
+        "acceptance_verdict": "unverified",
+        "tier": null,
+        "anchors_passed": 0,
+        "anchors_applicable": 0
+      }
     },
     {
       "feature": "IDN-F-003",
-      "kind": "bloodproof.acceptance",
-      "acceptance_verdict": "accepted",
-      "signed": false,
-      "subject": "identity"
+      "summary": {
+        "schema": "bloodproof.evidence-summary/v1",
+        "subject": "identity",
+        "as_of_seq": 8,
+        "tip_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "commit_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "tree_oid": "ffffffffffffffffffffffffffffffffffffffff",
+        "catalog_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "lock1_status": "ready",
+        "acceptance_verdict": "accepted",
+        "tier": 1,
+        "anchors_passed": 4,
+        "anchors_applicable": 4
+      }
     }
   ]
 }

@@ -5,8 +5,14 @@ import path from "node:path";
 import { buildDocsHub } from "../docs-hub.ts";
 import { deriveFeatureAxisFields, parseConformanceReport, parseRuntimeProbe } from "./status-axes.ts";
 import { parseFacesReport } from "./five-faces.ts";
+import {
+  sha256Hex,
+  validateBloodproofSummary,
+  validateEvidenceTrust,
+} from "./evidence-trust.ts";
 
 const fixtures = path.join(import.meta.dir, "..", "fixtures", "docs-hub");
+const trustFixture = path.join(fixtures, "identity.trust.json");
 const tempDirs: string[] = [];
 
 afterAll(() => {
@@ -29,9 +35,13 @@ function inputCopy(): string {
   return dir;
 }
 
-function build(raw: Record<string, any>, input = fixtures): Map<string, string> {
+function build(
+  raw: Record<string, any>,
+  input = fixtures,
+  trustPath?: string,
+): Map<string, string> {
   const out = path.join(tempDir("docs-hub-axes-out-"), "site");
-  buildDocsHub(raw, input, out);
+  buildDocsHub(raw, input, out, trustPath);
   return new Map([
     ["matrix", readFileSync(path.join(out, "matrix/index.html"), "utf8")],
     ["identity", readFileSync(path.join(out, "products/identity/index.html"), "utf8")],
@@ -49,8 +59,22 @@ function rowFor(html: string, anchorId: string): string {
   return html.slice(start, end);
 }
 
+function privateProfile(): Record<string, any> {
+  const raw = profile();
+  raw.audience = "private-engineering";
+  return raw;
+}
+
+function trustWith(mutator: (trust: any) => void): string {
+  const trust = JSON.parse(readFileSync(trustFixture, "utf8"));
+  mutator(trust);
+  const file = path.join(tempDir("docs-hub-trust-"), "trust.json");
+  writeFileSync(file, JSON.stringify(trust));
+  return file;
+}
+
 describe("four-axis honesty and five-face map", () => {
-  test("fixtures expose separate lifecycle, release, proof and runtime axes with explicit Unknown defaults", () => {
+  test("public fixtures keep proof and runtime Unknown without reading producer evidence", () => {
     const site = build(profile());
     const matrix = site.get("matrix")!;
     for (const phrase of [
@@ -70,29 +94,25 @@ describe("four-axis honesty and five-face map", () => {
     expect(released).toContain('data-release="Released"');
     expect(released).toContain('data-axis="release"');
     expect(released).toContain("tag v0.0.12");
-    expect(released).toContain('data-proof="verified"');
-    expect(released).toContain('data-runtime="available"');
+    expect(released).toContain('data-proof="none"');
+    expect(released).toContain("Not verified");
+    expect(released).not.toContain("proof-verified");
+    expect(released).toContain('data-runtime="unknown"');
+    expect(released).not.toContain("runtime-available");
 
     const limited = rowFor(matrix, "feature/identity/IDN-F-002");
     expect(limited).toContain('data-release="Limited"');
-    expect(limited).toContain('data-proof="unverified"');
     expect(limited).not.toContain("proof-verified");
     expect(limited).toContain("Not verified");
 
     const conditional = rowFor(matrix, "feature/identity/IDN-F-003");
     expect(conditional).toContain('data-release="Conditional"');
-    expect(conditional).toContain('data-proof="unverified"');
     expect(conditional).not.toContain("proof-verified");
-    expect(conditional).toContain("unsigned");
-
-    const runtimeUnknown = rowFor(matrix, "feature/identity/IDN-F-003");
-    expect(runtimeUnknown).toContain('data-runtime="unknown"');
-    expect(runtimeUnknown).toContain("Unknown");
-    expect(runtimeUnknown).not.toContain("runtime-available");
+    expect(conditional).toContain("Not verified");
 
     const degraded = rowFor(matrix, "feature/identity/IDN-F-006");
-    expect(degraded).toContain('data-runtime="degraded"');
-    expect(degraded).toContain("GET /v1/features (auth: none)");
+    expect(degraded).toContain('data-runtime="unknown"');
+    expect(degraded).not.toContain("runtime-degraded");
 
     const modelsUnknown = rowFor(matrix, "feature/models/MDL-F-001");
     expect(modelsUnknown).toContain('data-release="Unknown"');
@@ -109,10 +129,11 @@ describe("four-axis honesty and five-face map", () => {
     expect(identity).toContain("1 item remains unproven");
     expect(identity).toContain('class="badge status-conditional"');
     expect(identity).toContain("Live runtime capability");
-    expect(identity).toContain("GET /v1/features");
-    expect(identity).toContain("2027-01-02T12:00:00Z");
+    expect(identity).toContain("Live runtime capability: <strong>Unknown</strong>");
+    expect(identity).not.toContain("2027-01-02T12:00:00Z");
     expect(identity).toContain("Declared capabilities");
     expect(identity).toContain("do not establish live runtime capability");
+    expect(identity).not.toContain("Independently verified proof records");
   });
 
   test("five-face map renders all five faces and all four declared dispositions", () => {
@@ -143,22 +164,24 @@ describe("four-axis honesty and five-face map", () => {
     }
     const row = csv.split("\n").find((line) => line.includes("IDN-F-001"))!;
     expect(row).toContain("Released");
-    expect(row).toContain("Verified");
-    expect(row).toContain("Available");
+    expect(row).toContain("Not verified");
+    expect(row).toContain("Unknown");
     const llms = site.get("llms")!;
-    expect(llms).toContain("lifecycle: Active; release: Released; proof: Verified; runtime: Available");
+    expect(llms).toContain("lifecycle: Active; release: Released; proof: Not verified; runtime: Unknown");
   });
 
-  test("unsigned and unproven evidence never become Verified", () => {
-    const cases: Array<{ name: string; proof: unknown; verified: boolean }> = [
-      { name: "unsigned bloodproof", proof: { kind: "bloodproof.acceptance", acceptance_verdict: "accepted", signed: false }, verified: false },
-      { name: "unverified bloodproof", proof: { schema: "bloodproof.evidence-summary/v1", acceptance_verdict: "unverified" }, verified: false },
-      { name: "self-attested bloodproof", proof: { kind: "bloodproof.acceptance", acceptance_verdict: "accepted", provenance_mode: "self-attested" }, verified: false },
-      { name: "raw passing run", proof: { kind: "bloodproof.run", status: "pass", signed: true }, verified: false },
-      { name: "unsigned evals", proof: { kind: "evals.scorecard", status: "pass" }, verified: false },
-      { name: "signed evals", proof: { kind: "evals.scorecard", signed: true, status: "pass" }, verified: true },
-      { name: "conformance as proof", proof: { schema: "rebel.conformance/v1", ok: true, unproven: 0, checks: [{ name: "ok", status: "pass" }] }, verified: false },
-      { name: "generic verified claim", proof: { verified: true, status: "pass" }, verified: false },
+  test("arbitrary producer JSON never becomes Verified", () => {
+    const cases: Array<{ name: string; proof: unknown }> = [
+      { name: "accepted status bloodproof", proof: { kind: "bloodproof", status: "accepted" } },
+      { name: "accepted verdict bloodproof", proof: { kind: "bloodproof.acceptance", acceptance_verdict: "accepted" } },
+      { name: "unsigned bloodproof", proof: { kind: "bloodproof.acceptance", acceptance_verdict: "accepted", signed: false } },
+      { name: "unverified bloodproof", proof: { schema: "bloodproof.evidence-summary/v1", acceptance_verdict: "unverified" } },
+      { name: "self-attested bloodproof", proof: { kind: "bloodproof.acceptance", acceptance_verdict: "accepted", provenance_mode: "self-attested" } },
+      { name: "raw passing run", proof: { kind: "bloodproof.run", status: "pass", signed: true } },
+      { name: "signed evals", proof: { kind: "evals", signed: true } },
+      { name: "signed evals scorecard", proof: { kind: "evals.scorecard", signed: true, status: "pass" } },
+      { name: "conformance as proof", proof: { schema: "rebel.conformance/v1", ok: true, unproven: 0, checks: [{ name: "ok", status: "pass" }] } },
+      { name: "generic verified claim", proof: { verified: true, status: "pass" } },
     ];
     for (const item of cases) {
       const fields = deriveFeatureAxisFields(
@@ -167,9 +190,9 @@ describe("four-axis honesty and five-face map", () => {
       );
       expect({ name: item.name, verified: fields.proof.verified }).toEqual({
         name: item.name,
-        verified: item.verified,
+        verified: false,
       });
-      if (!item.verified) expect(fields.proof.label).toBe("Not verified");
+      expect(fields.proof.label).toBe("Not verified");
     }
   });
 
@@ -191,41 +214,34 @@ describe("four-axis honesty and five-face map", () => {
     expect(parseConformanceReport({ ok: false, checks: [{ name: "T0", status: "pass" }] }, "c.json").hasFailure).toBe(true);
   });
 
-  test("ungrounded or unsigned runtime probes stay Unknown", () => {
-    for (const probe of [
-      { status: "available" },
-      { schema: "rebel.runtime-probe/v1", capabilities: ["oidc"] },
+  test("producer runtime probes and inline runtime fields never ground observed availability", () => {
+    const validProbe = {
+      schema: "rebel.runtime-probe/v1",
+      service: "identity",
+      endpoint: { method: "GET", path: "/v1/features", auth: "none" },
+      observed_at: "2027-01-02T12:00:00Z",
+      capabilities: ["oidc", { id: "limited", state: "degraded" }],
+    };
+    expect(parseRuntimeProbe(validProbe, "identity", "test").grounded).toBe(false);
+    expect(parseRuntimeProbe(validProbe, "identity", "test").reason).toContain("operator trust");
+    const trusted = parseRuntimeProbe(validProbe, "identity", "test", { trusted: true });
+    expect(trusted.grounded).toBe(true);
+    expect(trusted.capabilities.get("oidc")).toBe("available");
+    expect(trusted.capabilities.get("limited")).toBe("degraded");
+    expect(parseRuntimeProbe({ ...validProbe, signed: false }, "identity", "test", { trusted: true }).grounded).toBe(false);
+    const inline = deriveFeatureAxisFields(
       {
-        schema: "rebel.runtime-probe/v1",
-        endpoint: { method: "GET", path: "/v1/features", auth: "none" },
-        observed_at: "2027-01-02T12:00:00Z",
-        capabilities: ["oidc"],
-        signed: false,
+        status: "Active",
+        runtime: {
+          state: "available",
+          endpoint: { method: "GET", path: "/v1/features", auth: "none" },
+          observed_at: "2027-01-02T12:00:00Z",
+        },
       },
-      {
-        schema: "rebel.runtime-probe/v1",
-        service: "other",
-        endpoint: { method: "GET", path: "/v1/features", auth: "none" },
-        observed_at: "2027-01-02T12:00:00Z",
-        capabilities: ["oidc"],
-      },
-    ]) {
-      expect(parseRuntimeProbe(probe, "identity", "test").grounded).toBe(false);
-    }
-    const grounded = parseRuntimeProbe(
-      {
-        schema: "rebel.runtime-probe/v1",
-        service: "identity",
-        endpoint: { method: "GET", path: "/v1/features", auth: "none" },
-        observed_at: "2027-01-02T12:00:00Z",
-        capabilities: ["oidc", { id: "limited", state: "degraded" }],
-      },
-      "identity",
-      "test",
+      "inline",
     );
-    expect(grounded.grounded).toBe(true);
-    expect(grounded.capabilities.get("oidc")).toBe("available");
-    expect(grounded.capabilities.get("limited")).toBe("degraded");
+    expect(inline.runtime.grounded).toBe(false);
+    expect(inline.runtime.state).toBe("unknown");
   });
 
   test("rejects invalid lifecycle, release availability and face dispositions", () => {
@@ -247,57 +263,158 @@ describe("four-axis honesty and five-face map", () => {
     );
   });
 
-  test("private engineering keeps gates and witnesses as implementation evidence, not proof", () => {
-    const raw = structuredClone(profile());
-    raw.audience = "private-engineering";
+  test("private engineering gates and witnesses remain implementation evidence only", () => {
+    const raw = privateProfile();
     const artifacts = raw.products.find((product: any) => product.id === "artifacts");
     artifacts.visibility = "private";
     artifacts.featureMatrix.file = "artifacts.private.features.json";
-    const site = build(raw);
+    const site = build(raw, fixtures, trustFixture);
     const matrix = site.get("matrix")!;
 
-    const verified = rowFor(matrix, "feature/artifacts/AF-F-001");
-    expect(verified).toContain('data-proof="verified"');
-    expect(verified).toContain("evals-42");
-    expect(verified).toContain("crates/artifacts-actions/Cargo.toml");
-    expect(verified).toContain("cargo test -p artifacts-actions");
-    expect(verified).toContain("Implementation evidence (not independent proof)");
+    const evals = rowFor(matrix, "feature/artifacts/AF-F-001");
+    expect(evals).not.toContain('data-proof="verified"');
+    expect(evals).not.toContain("proof-verified");
+    expect(evals).toContain("Not verified");
+    expect(evals).toContain("crates/artifacts-actions/Cargo.toml");
+    expect(evals).toContain("cargo test -p artifacts-actions");
+    expect(evals).toContain("Implementation evidence (not independent proof)");
 
     const unsigned = rowFor(matrix, "feature/artifacts/AF-F-027");
-    expect(unsigned).toContain('data-proof="unverified"');
     expect(unsigned).not.toContain("proof-verified");
-    expect(unsigned).toContain("unsigned");
+    expect(unsigned).toContain("Not verified");
     expect(unsigned).toContain("crates/artifacts-proto");
     expect(unsigned).toContain("cargo test -p artifacts-proto");
   });
 
-  test("an ungrounded probe file leaves every feature runtime Unknown", () => {
-    const input = inputCopy();
-    writeFileSync(
-      path.join(input, "identity.runtime.json"),
-      JSON.stringify({
-        schema: "rebel.runtime-probe/v1",
-        service: "identity",
-        observed_at: "2027-01-02T12:00:00Z",
-        capabilities: ["oidc"],
-      }),
-    );
-    const site = build(profile(), input);
+  test("operator trust alone verifies the exact accepted exporter record and trusted probe", () => {
+    const site = build(privateProfile(), fixtures, trustFixture);
     const matrix = site.get("matrix")!;
-    {
-      const row = rowFor(matrix, "feature/identity/IDN-F-001");
-      expect(row).toContain('data-runtime="unknown"');
-      expect(row).not.toContain("runtime-available");
-    }
+    const verified = rowFor(matrix, "feature/identity/IDN-F-001");
+    expect(verified).toContain('data-proof="verified"');
+    expect(verified).toContain("Trusted acceptance record");
+    expect(verified).toContain("subject identity");
+    expect(verified).toContain("edition v0.0.12");
+    expect(verified).toContain("features IDN-F-001");
+    expect(verified).toContain("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    expect(verified).toContain('data-runtime="available"');
+    expect(verified).toContain("GET /v1/features (auth: none)");
+
+    const unverified = rowFor(matrix, "feature/identity/IDN-F-002");
+    expect(unverified).not.toContain("proof-verified");
+    expect(unverified).toContain('data-runtime="available"');
+    const unbound = rowFor(matrix, "feature/identity/IDN-F-003");
+    expect(unbound).not.toContain("proof-verified");
+    expect(unbound).toContain('data-runtime="unknown"');
+    const degraded = rowFor(matrix, "feature/identity/IDN-F-006");
+    expect(degraded).toContain('data-runtime="degraded"');
+
     const identity = site.get("identity")!;
-    expect(identity).toContain("Live runtime capability: <strong>Unknown</strong>");
-    expect(identity).toContain("probe needs a method, a path and an authentication statement");
+    expect(identity).toContain("Independently verified proof records");
+    expect(identity).toContain("Trusted acceptance record");
+    expect(identity).toContain("2027-01-02T12:00:00Z");
   });
 
-  test("public-builder still refuses a proof record that leaks source witnesses", () => {
+  test("private engineering without operator trust reads details but never verifies or observes", () => {
+    const site = build(privateProfile());
+    const matrix = site.get("matrix")!;
+    const row = rowFor(matrix, "feature/identity/IDN-F-001");
+    expect(row).not.toContain("proof-verified");
+    expect(row).toContain('data-proof="unverified"');
+    expect(row).toContain("Not verified");
+    expect(row).toContain("operator trust attestation");
+    expect(row).toContain('data-runtime="unknown"');
+    const identity = site.get("identity")!;
+    expect(identity).toContain("Live runtime capability: <strong>Unknown</strong>");
+    expect(identity).toContain("Runtime probe is not bound by an operator trust attestation");
+    expect(identity).toContain("Independently verified proof records");
+  });
+
+  test("trust bindings fail closed on hash, subject, edition, feature, commit, tree, sequence and tier", () => {
+    const cases: Array<{ name: string; mutate: (trust: any) => void }> = [
+      { name: "no attestations", mutate: (trust) => { trust.attestations = []; } },
+      { name: "file hash", mutate: (trust) => { trust.attestations[0].sha256 = "1".repeat(64); } },
+      { name: "subject", mutate: (trust) => { trust.attestations[0].subject = "other"; } },
+      { name: "edition", mutate: (trust) => { trust.attestations[0].edition = "v9.9.9"; } },
+      { name: "feature", mutate: (trust) => { trust.attestations[0].features[0].feature = "IDN-F-999"; } },
+      { name: "commit", mutate: (trust) => { trust.attestations[0].features[0].commit_sha = "1".repeat(40); } },
+      { name: "tree", mutate: (trust) => { trust.attestations[0].features[0].tree_oid = "2".repeat(40); } },
+      { name: "sequence", mutate: (trust) => { trust.attestations[0].features[0].as_of_seq = 99; } },
+      { name: "tier", mutate: (trust) => { trust.attestations[0].features[0].tier = 3; } },
+    ];
+    for (const item of cases) {
+      const site = build(privateProfile(), fixtures, trustWith(item.mutate));
+      const row = rowFor(site.get("matrix")!, "feature/identity/IDN-F-001");
+      expect({ name: item.name, verified: row.includes('data-proof="verified"') }).toEqual({
+        name: item.name,
+        verified: false,
+      });
+      expect({ name: item.name, label: row.includes("Not verified") }).toEqual({
+        name: item.name,
+        label: true,
+      });
+    }
+  });
+
+  test("tampered evidence files and strict exporter schema violations stay unverified", () => {
     const input = inputCopy();
+    const evidencePath = path.join(input, "identity.evidence.json");
+    const evidence = JSON.parse(readFileSync(evidencePath, "utf8"));
+    evidence.records[0].summary.features_summary.total = 7;
+    writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
+    const tampered = build(privateProfile(), input, trustFixture);
+    const tamperedRow = rowFor(tampered.get("matrix")!, "feature/identity/IDN-F-001");
+    expect(tamperedRow).not.toContain("proof-verified");
+    expect(tamperedRow).toContain("file hash");
+
+    const input2 = inputCopy();
+    const evidencePath2 = path.join(input2, "identity.evidence.json");
+    const evidence2 = JSON.parse(readFileSync(evidencePath2, "utf8"));
+    evidence2.records[0].summary.signed = true;
+    writeFileSync(evidencePath2, `${JSON.stringify(evidence2, null, 2)}\n`);
+    const trust = JSON.parse(readFileSync(trustFixture, "utf8"));
+    trust.attestations[0].sha256 = sha256Hex(readFileSync(evidencePath2));
+    const trustPath = path.join(tempDir("docs-hub-trust-"), "trust.json");
+    writeFileSync(trustPath, JSON.stringify(trust));
+    const invalidSchema = build(privateProfile(), input2, trustPath);
+    const schemaRow = rowFor(invalidSchema.get("matrix")!, "feature/identity/IDN-F-001");
+    expect(schemaRow).not.toContain("proof-verified");
+    expect(schemaRow).toContain("unknown field signed");
+
+    const base = JSON.parse(
+      JSON.stringify(JSON.parse(readFileSync(path.join(fixtures, "identity.evidence.json"), "utf8")).records[0].summary),
+    );
+    expect(validateBloodproofSummary(base, "base").ok).toBe(true);
+    expect(validateBloodproofSummary({ ...base, extra: true }, "extra").ok).toBe(false);
+    const { tier: _tier, ...missingTier } = base;
+    expect(validateBloodproofSummary(missingTier, "missing").ok).toBe(false);
+    expect(validateBloodproofSummary({ ...base, tier: null }, "no-tier").ok).toBe(false);
+    expect(validateBloodproofSummary({ ...base, commit_sha: "" }, "no-commit").ok).toBe(false);
+    expect(validateBloodproofSummary({ ...base, tip_hash: "0".repeat(64) }, "genesis").ok).toBe(false);
+  });
+
+  test("malformed trust input fails closed only for private engineering", () => {
+    const bad = trustWith((trust) => { trust.unknown = true; });
+    expect(() => build(privateProfile(), fixtures, bad)).toThrow(/unknown field unknown/iu);
+    expect(() => validateEvidenceTrust({ schema: "rebel.evidence-trust/v1", attestations: [{}] })).toThrow();
+    const duplicateFeature = trustWith((trust) => {
+      trust.attestations[0].features.push(structuredClone(trust.attestations[0].features[0]));
+    });
+    expect(() => build(privateProfile(), fixtures, duplicateFeature)).toThrow(/duplicate feature/iu);
+
+    const publicRaw = profile();
+    const input = inputCopy();
+    const missingTrust = path.join(tempDir("docs-hub-trust-"), "missing.json");
+    const publicSite = build(publicRaw, input, missingTrust);
+    const row = rowFor(publicSite.get("matrix")!, "feature/identity/IDN-F-001");
+    expect(row).not.toContain("proof-verified");
+    expect(row).toContain('data-proof="none"');
+  });
+
+  test("public-builder never reads or renders sensitive proof and runtime details", () => {
+    const input = inputCopy();
+    const evidencePath = path.join(input, "identity.evidence.json");
     writeFileSync(
-      path.join(input, "identity.evidence.json"),
+      evidencePath,
       JSON.stringify({
         schema: "rebel.evidence/v1",
         records: [
@@ -306,12 +423,50 @@ describe("four-axis honesty and five-face map", () => {
             kind: "bloodproof.acceptance",
             acceptance_verdict: "accepted",
             witness: "crates/identity/src/lib.rs",
+            commit_sha: "b".repeat(40),
           },
         ],
       }),
     );
-    const out = path.join(tempDir("docs-hub-axes-refuse-"), "site");
-    expect(() => buildDocsHub(profile(), input, out)).toThrow(/witness|internal source path/iu);
-    expect(existsSync(out)).toBe(false);
+    const site = build(profile(), input, trustFixture);
+    const combined = [...site.values()].join("\n");
+    expect(combined).not.toContain("crates/identity/src/lib.rs");
+    expect(combined).not.toContain("b".repeat(40));
+    expect(combined).not.toContain("Trusted acceptance record");
+    expect(combined).not.toContain("Independently verified proof records");
+    expect(combined).not.toContain("2027-01-02T12:00:00Z");
+    expect(combined).not.toContain("GET /v1/features (auth: none)");
+    const row = rowFor(site.get("matrix")!, "feature/identity/IDN-F-001");
+    expect(row).toContain('data-proof="none"');
+    expect(row).toContain('data-runtime="unknown"');
+    expect(row).not.toContain("proof-verified");
+  });
+
+  test("runtime probe trust fails closed on file hash, edition and service mismatch", () => {
+    const cases: Array<{ name: string; mutate?: (trust: any) => void; tamperFile?: boolean }> = [
+      { name: "missing runtime attestation", mutate: (trust) => { trust.runtimeProbes = []; } },
+      { name: "runtime hash", mutate: (trust) => { trust.runtimeProbes[0].sha256 = "1".repeat(64); } },
+      { name: "runtime edition", mutate: (trust) => { trust.runtimeProbes[0].edition = "v9.9.9"; } },
+      { name: "runtime service", mutate: (trust) => { trust.runtimeProbes[0].service = "other"; } },
+      { name: "runtime file tamper", tamperFile: true },
+    ];
+    for (const item of cases) {
+      let input = fixtures;
+      if (item.tamperFile) {
+        input = inputCopy();
+        const runtimePath = path.join(input, "identity.runtime.json");
+        const runtime = JSON.parse(readFileSync(runtimePath, "utf8"));
+        runtime.capabilities[0].state = "degraded";
+        writeFileSync(runtimePath, JSON.stringify(runtime));
+      }
+      const trustPath = item.mutate ? trustWith(item.mutate) : trustFixture;
+      const site = build(privateProfile(), input, trustPath);
+      const row = rowFor(site.get("matrix")!, "feature/identity/IDN-F-001");
+      expect({ name: item.name, runtime: row.includes('data-runtime="available"') }).toEqual({
+        name: item.name,
+        runtime: false,
+      });
+      expect(row).toContain('data-runtime="unknown"');
+    }
   });
 });

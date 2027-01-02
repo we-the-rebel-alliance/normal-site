@@ -123,8 +123,47 @@ Feature rows keep four independent axes instead of one mixed status label:
 
 - **Code lifecycle**: `Active`, `Skeleton`, `Experimental`, `Deprecated` or `Removed`. A feature row uses `status`, `state` or `lifecycle` for this axis; any other value is refused before rendering.
 - **Release availability**: `Released`, `Limited` or `Conditional`, or `Unknown` when no release availability is declared. A product `release` object may declare `availability`, `tag` and `version`; a feature row may declare `releaseAvailability` or `release` to override it. A product tag alone never implies an availability class.
-- **Independently verified proof**: optional `bloodproof.evidence-summary/v1` acceptance records with `acceptance_verdict: "accepted"`, or signed `evals` scorecards. Evidence records live in a product `evidence` file or inline feature `proof` fields. Unsigned, self-attested, rejected, unverified or unrecognised records remain Not verified. A conformance report is never independent proof, even when all its checks pass. Private-engineering gates and witnesses remain visible as implementation evidence and are labelled as not independent proof.
-- **Live runtime capability**: `Unknown` unless a recorded capability probe grounds the feature. A product `runtimeProbe` file uses schema `rebel.runtime-probe/v1` with `endpoint` (`method`, `path`, `auth`), an ISO `observed_at`, and a `capabilities` list of identifiers or `{id, state}` records. A feature row links to a probe entry through `capability` or `capabilities`. A probe without its endpoint, path, authentication, timestamp or matching service is ungrounded, so every affected feature stays Unknown. Capability declarations in `capabilities` files do not establish live runtime capability.
+- **Independently verified proof**: only a private-engineering product `evidence` record matching the strict `bloodproof.evidence-summary/v1` exporter schema and an explicit separate operator trust input can turn a feature Verified. Producer JSON alone never verifies anything. Inline feature `proof` fields, arbitrary `{kind: "bloodproof", status: "accepted"}` or `{kind: "evals", signed: true}` records, rejected or unverified summaries and conformance reports remain Not verified. Evals scorecards are held unverified until a trusted evals attestation schema exists. A conformance report is never independent proof, even when all its checks pass. Private-engineering gates and witnesses remain visible as implementation evidence and are labelled as not independent proof.
+- **Live runtime capability**: `Unknown` unless an operator trust input pins the exact runtime probe file. A product `runtimeProbe` file uses schema `rebel.runtime-probe/v1` with `endpoint` (`method`, `path`, `auth`), an ISO `observed_at`, and a `capabilities` list of identifiers or `{id, state}` records. A feature row links to a probe entry through `capability` or `capabilities`. Producer probe JSON alone never grounds observed availability, inline runtime fields are ignored, and capability declarations in `capabilities` files do not establish live runtime capability.
+
+### Operator evidence trust
+
+`buildDocsHub` accepts an optional fourth trust input after `inputDir` and `outDir`; the CLI accepts it as the fourth argument (`bun run scripts/docs-hub.ts PROFILE.json INPUTS NEW_OUTPUT TRUST.json`). It is read only for `private-engineering`; `public-builder` and `customer` builds ignore it and never read product `evidence` or `runtimeProbe` files. Trust input must use schema `rebel.evidence-trust/v1` and is outside producer JSON:
+
+```json
+{
+  "schema": "rebel.evidence-trust/v1",
+  "attestations": [
+    {
+      "product": "identity",
+      "file": "identity.evidence.json",
+      "sha256": "64 lowercase hex characters of the exact evidence file bytes",
+      "subject": "identity",
+      "edition": "v0.0.12",
+      "features": [
+        {
+          "feature": "IDN-F-001",
+          "commit_sha": "40 or 64 lowercase hex characters",
+          "tree_oid": "40 or 64 lowercase hex characters",
+          "as_of_seq": 7,
+          "tier": 2
+        }
+      ]
+    }
+  ],
+  "runtimeProbes": [
+    {
+      "product": "identity",
+      "file": "identity.runtime.json",
+      "sha256": "64 lowercase hex characters of the exact runtime probe file bytes",
+      "edition": "v0.0.12",
+      "service": "identity"
+    }
+  ]
+}
+```
+
+Unknown trust fields, duplicate attestations, duplicate feature bindings, malformed hashes and non-matching files fail closed. The evidence summary must contain exactly the exporter fields `schema`, `subject`, `as_of_seq`, `tip_hash`, `commit_sha`, `tree_oid`, `catalog_sha256`, `lock1_status`, `acceptance_verdict`, `tier`, `anchors_passed` and `anchors_applicable`, with optional `features_summary` counts. Accepted records must carry a non-genesis tip, valid commit, tree, catalogue hash, tier and lock-1 status, and the trust input must match the exact evidence file hash, subject, product edition (`tag`), explicit feature bindings, commit, tree, sequence and tier. The public builder never reads sensitive proof records or emits their details, so it reports Not verified and Unknown instead.
 
 Deployment modes (`All`, `Local`, `One-Server`, `Cloud`) and the linked API contract are shown as context columns, not as status axes.
 
@@ -159,7 +198,7 @@ It stays stable when a document omits `operationId`. Local JSON Pointer referenc
 - internal source paths (including `./` and bracket/assignment prefixes), local filesystem paths, repository blob/commit/tree links, raw GitHub links or full commit hashes;
 - duplicate JSON keys or symlinks that escape the input directory.
 
-`private-engineering` accepts those inputs and renders the published verification gate, source path and witnesses in the feature matrix. They remain labelled as implementation evidence and never populate the independently verified proof axis. New `release`, `runtimeProbe`, `evidence` and `faces` inputs pass through the same public-builder allowlist scan.
+`private-engineering` accepts those inputs and renders the published verification gate, source path and witnesses in the feature matrix. They remain labelled as implementation evidence and never populate the independently verified proof axis. Public-builder builds do not read `evidence` or `runtimeProbe` files at all; proof and runtime axes stay Not verified and Unknown without leaking details. New `release` and `faces` inputs and the public profile pass through the same public-builder allowlist scan.
 
 ## Tests and fixtures
 

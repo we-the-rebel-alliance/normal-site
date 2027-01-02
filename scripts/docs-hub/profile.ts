@@ -29,6 +29,12 @@ import {
   type ProductRelease,
 } from "./status-axes.ts";
 import { emptyFiveFaceMap, parseFacesReport, type FiveFaceMap } from "./five-faces.ts";
+import {
+  matchRuntimeProbeTrust,
+  sha256Hex,
+  validateEvidenceTrust,
+  type EvidenceTrust,
+} from "./evidence-trust.ts";
 
 export type Audience = "customer" | "public-builder" | "private-engineering";
 export type ProductKind = "service" | "platform" | "plugin";
@@ -592,11 +598,16 @@ export function parseJsonStrict(raw: string, label: string): unknown {
   return result;
 }
 
-function readJsonFile(inputDir: string, relative: string, label: string): { value: unknown; raw: string } {
+function readJsonFile(
+  inputDir: string,
+  relative: string,
+  label: string,
+): { value: unknown; raw: string; bytes: Buffer } {
   const full = resolveInside(inputDir, relative, label);
-  const raw = readFileSync(full, "utf8");
+  const bytes = readFileSync(full);
+  const raw = bytes.toString("utf8");
   const value = parseJsonStrict(raw, relative);
-  return { value, raw };
+  return { value, raw, bytes };
 }
 
 /** Refuse private markers and internal source evidence for the public-builder audience. */
@@ -918,7 +929,7 @@ function loadFeatureMatrixRaw(
     need(!ids.has(id), `${context}: duplicate feature id ${id}`);
     ids.add(id);
     const title = needString(entry.title ?? entry.name, `${context}.title`);
-    const axes = deriveFeatureAxisFields(entry, context);
+    const axes = deriveFeatureAxisFields(entry, context, { audience });
     const status = axes.lifecycle;
     const domain = optionalString(entry.domain ?? entry.area, `${context}.domain`) ?? "general";
     const modes = cleanModes(entry.modes ?? entry.mode, context);
@@ -1046,24 +1057,45 @@ function loadConformance(
 
 function loadRuntimeProbe(
   inputDir: string,
-  productId: string,
+  product: ProductProfile,
   file: string,
-  audience: Audience,
+  trust: EvidenceTrust | undefined,
 ): RuntimeProbe {
-  const { value } = readJsonFile(inputDir, file, `${productId}.runtimeProbe`);
-  if (audience === "public-builder") assertPublicSafe(value, file);
-  return parseRuntimeProbe(value, productId, file);
+  const { value, bytes } = readJsonFile(inputDir, file, `${product.id}.runtimeProbe`);
+  const service =
+    isRecord(value) && typeof value.service === "string" && value.service.trim() !== ""
+      ? value.service.trim()
+      : product.id;
+  const match = matchRuntimeProbeTrust({
+    productId: product.id,
+    edition: product.tag,
+    runtimeFile: file,
+    runtimeSha256: sha256Hex(bytes),
+    service,
+    trust,
+  });
+  return parseRuntimeProbe(value, product.id, file, {
+    trusted: match.ok,
+    ...(match.reason ? { reason: match.reason } : {}),
+  });
 }
 
 function loadEvidence(
   inputDir: string,
-  productId: string,
+  product: ProductProfile,
   file: string,
+  trust: EvidenceTrust | undefined,
   audience: Audience,
 ): EvidenceReport {
-  const { value } = readJsonFile(inputDir, file, `${productId}.evidence`);
-  if (audience === "public-builder") assertPublicSafe(value, file);
-  return parseEvidenceReport(value, file);
+  const { value, bytes } = readJsonFile(inputDir, file, `${product.id}.evidence`);
+  return parseEvidenceReport(value, file, {
+    audience,
+    productId: product.id,
+    edition: product.tag,
+    evidenceFile: file,
+    evidenceSha256: sha256Hex(bytes),
+    ...(trust ? { trust } : {}),
+  });
 }
 
 function loadFaces(
@@ -1298,8 +1330,25 @@ function loadThemeCss(inputDir: string, brand: BrandProfile, audience: Audience)
   return canonical;
 }
 
+function loadEvidenceTrustInput(trustInput: unknown): EvidenceTrust | undefined {
+  if (trustInput === undefined) return undefined;
+  let raw: unknown = trustInput;
+  let label = "evidence trust";
+  if (typeof trustInput === "string") {
+    const full = path.resolve(trustInput);
+    need(
+      existsSync(full) && statSync(full).isFile(),
+      `Missing evidence trust input: ${trustInput}`,
+    );
+    const bytes = readFileSync(full);
+    label = trustInput;
+    raw = parseJsonStrict(bytes.toString("utf8"), trustInput);
+  }
+  return validateEvidenceTrust(raw, label);
+}
+
 /** Load and validate every input for a profile before any rendering starts. */
-export function loadSite(profileRaw: unknown, inputDir: string): LoadedSite {
+export function loadSite(profileRaw: unknown, inputDir: string, trustInput?: unknown): LoadedSite {
   const profile = validateProfile(profileRaw);
   const audience = profile.audience;
   if (audience === "public-builder") {
@@ -1330,6 +1379,8 @@ export function loadSite(profileRaw: unknown, inputDir: string): LoadedSite {
       themeCss,
     };
   }
+  const privateEngineering = audience === "private-engineering";
+  const trust = privateEngineering ? loadEvidenceTrustInput(trustInput) : undefined;
   const products: LoadedProduct[] = profile.products.map((product) => {
     const loadedSpecs = product.specs.map((spec) => loadSpec(inputDir, product.id, spec, audience));
     const operations: Operation[] = [];
@@ -1346,12 +1397,14 @@ export function loadSite(profileRaw: unknown, inputDir: string): LoadedSite {
         ),
       );
     }
-    const runtimeProbe = product.runtimeProbe
-      ? loadRuntimeProbe(inputDir, product.id, product.runtimeProbe.file, audience)
-      : undefined;
-    const evidence = product.evidence
-      ? loadEvidence(inputDir, product.id, product.evidence.file, audience)
-      : undefined;
+    const runtimeProbe =
+      privateEngineering && product.runtimeProbe
+        ? loadRuntimeProbe(inputDir, product, product.runtimeProbe.file, trust)
+        : undefined;
+    const evidence =
+      privateEngineering && product.evidence
+        ? loadEvidence(inputDir, product, product.evidence.file, trust, audience)
+        : undefined;
     const faces = product.faces
       ? loadFaces(inputDir, product.id, product.faces.file, audience)
       : emptyFiveFaceMap();

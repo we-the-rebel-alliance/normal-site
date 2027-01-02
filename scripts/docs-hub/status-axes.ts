@@ -1,6 +1,11 @@
 /** Four-axis status, proof boundaries and capability probe logic for the docs hub. */
 
 import { escapeHtml } from "./html.ts";
+import {
+  matchBloodproofTrust,
+  validateBloodproofSummary,
+  type EvidenceTrust,
+} from "./evidence-trust.ts";
 
 export const CODE_LIFECYCLES = ["Active", "Skeleton", "Experimental", "Deprecated", "Removed"] as const;
 export type CodeLifecycle = (typeof CODE_LIFECYCLES)[number];
@@ -213,7 +218,38 @@ function proofText(record: Record<string, unknown>, keys: readonly string[]): st
   return undefined;
 }
 
-/** Classify one proof record without upgrading self-attested or conformance evidence. */
+function looksLikeConformance(raw: Record<string, unknown>): boolean {
+  const schema = proofText(raw, ["schema", "record_schema"]) ?? "";
+  const kind = proofText(raw, ["kind", "type", "proof_type", "record_kind", "source"]) ?? "";
+  const identity = `${schema} ${kind}`.toLowerCase();
+  return (
+    /conformance/iu.test(identity) ||
+    Array.isArray(raw.checks) ||
+    Array.isArray(raw.findings) ||
+    Array.isArray(raw.cases) ||
+    Array.isArray(raw.results)
+  );
+}
+
+function looksLikeEvals(raw: Record<string, unknown>): boolean {
+  const schema = proofText(raw, ["schema", "record_schema"]) ?? "";
+  const kind = proofText(raw, ["kind", "type", "proof_type", "record_kind", "source"]) ?? "";
+  return /evals?/iu.test(`${schema} ${kind}`) || /scorecard/iu.test(`${schema} ${kind}`);
+}
+
+function looksLikeBloodproof(raw: Record<string, unknown>): boolean {
+  const schema = proofText(raw, ["schema", "record_schema"]) ?? "";
+  const kind = proofText(raw, ["kind", "type", "proof_type", "record_kind", "source"]) ?? "";
+  const identity = `${schema} ${kind}`.toLowerCase();
+  if (/bloodproof/iu.test(identity)) return true;
+  if (isRecord(raw.summary)) {
+    const summarySchema = typeof raw.summary.schema === "string" ? raw.summary.schema : "";
+    return summarySchema === "bloodproof.evidence-summary/v1";
+  }
+  return false;
+}
+
+/** Classify one untrusted producer proof record. It can never mark anything Verified. */
 export function classifyProofRecord(raw: unknown, context: string): ProofRecordView {
   if (!isRecord(raw)) {
     return {
@@ -222,111 +258,56 @@ export function classifyProofRecord(raw: unknown, context: string): ProofRecordV
       detail: `${context}: proof record must be an object.`,
     };
   }
-  const schema = proofText(raw, ["schema", "record_schema"]);
-  const kind = proofText(raw, ["kind", "type", "proof_type", "record_kind", "source"]);
-  const identity = `${schema ?? ""} ${kind ?? ""}`.trim();
-  const lowerIdentity = identity.toLowerCase();
-
-  const looksConformance =
-    /conformance/iu.test(lowerIdentity) ||
-    Array.isArray(raw.checks) ||
-    Array.isArray(raw.findings) ||
-    Array.isArray(raw.cases) ||
-    Array.isArray(raw.results);
-  if (looksConformance) {
+  if (looksLikeConformance(raw)) {
     return {
       source: "Conformance report",
       status: "not-proof",
       detail: "A conformance report is not independent proof.",
     };
   }
-  const looksBloodproof =
-    /bloodproof/iu.test(lowerIdentity) ||
-    schema?.toLowerCase() === "bloodproof.evidence-summary/v1";
-  const looksEvals = /evals?/iu.test(lowerIdentity) || /scorecard/iu.test(lowerIdentity);
+  if (looksLikeBloodproof(raw)) {
+    const summaryRaw = isRecord(raw.summary) ? raw.summary : raw;
+    const validation = validateBloodproofSummary(summaryRaw, context);
+    if (!validation.ok) {
+      return {
+        source: "Bloodproof record",
+        status: "unverified",
+        detail: `The bloodproof summary is not trusted: ${validation.reason}`,
+      };
+    }
+    if (validation.summary.acceptance_verdict === "rejected") {
+      return {
+        source: "Bloodproof record",
+        status: "rejected",
+        detail: "The bloodproof summary reports a rejected verdict.",
+      };
+    }
+    if (validation.summary.acceptance_verdict === "unverified") {
+      return {
+        source: "Bloodproof record",
+        status: "unverified",
+        detail: "The bloodproof summary reports an unverified verdict.",
+      };
+    }
+    return {
+      source: "Bloodproof record",
+      status: "unverified",
+      detail: "Accepted bloodproof evidence requires an explicit operator trust attestation.",
+    };
+  }
+  if (looksLikeEvals(raw)) {
+    return {
+      source: "Evals scorecard",
+      status: "unverified",
+      detail: "Evals scorecards are held unverified; no trusted evals attestation schema is defined.",
+    };
+  }
   const looksGate =
     "gate" in raw ||
     "witness" in raw ||
     "witnesses" in raw ||
     "verification" in raw ||
     "commands" in raw;
-
-  if (looksBloodproof) {
-    const unsigned = unsignedMarker(raw);
-    if (unsigned) {
-      return {
-        source: "Bloodproof record",
-        status: "unverified",
-        detail: `The evidence is ${unsigned}; it is not an independently verified acceptance record.`,
-      };
-    }
-    const verdict = proofText(raw, ["acceptance_verdict", "acceptanceVerdict", "verdict", "status", "result"]);
-    const normalizedVerdict = verdict?.toLowerCase();
-    if (normalizedVerdict === "accepted" || normalizedVerdict === "accept") {
-      const subject = proofText(raw, ["subject", "target_id", "targetId"]);
-      const tier = raw.tier;
-      const details = [
-        subject ? `subject ${subject}` : "",
-        typeof tier === "number" ? `tier ${tier}` : "",
-      ].filter(Boolean);
-      return {
-        source: "Bloodproof acceptance record",
-        status: "verified",
-        detail: details.length > 0 ? `Accepted record (${details.join(", ")}).` : "Accepted record.",
-      };
-    }
-    if (normalizedVerdict === "rejected") {
-      return {
-        source: "Bloodproof record",
-        status: "rejected",
-        detail: "The record was rejected by independent verification.",
-      };
-    }
-    return {
-      source: "Bloodproof record",
-      status: "unverified",
-      detail: `The record is not an accepted acceptance record${verdict ? ` (verdict: ${verdict})` : ""}.`,
-    };
-  }
-
-  if (looksEvals) {
-    const unsigned = unsignedMarker(raw);
-    if (unsigned) {
-      return {
-        source: "Evals scorecard",
-        status: "unverified",
-        detail: `The scorecard is ${unsigned}; it is not independently verified proof.`,
-      };
-    }
-    const signed =
-      raw.signed === true ||
-      raw.verified === true ||
-      raw.independently_verified === true ||
-      raw.independentlyVerified === true ||
-      /^signed$/iu.test(String(raw.provenance_mode ?? raw.provenance ?? "")) ||
-      (typeof raw.signature === "string" && raw.signature.trim() !== "" && !/^(?:none|unsigned)$/iu.test(raw.signature.trim()));
-    if (!signed) {
-      return {
-        source: "Evals scorecard",
-        status: "unverified",
-        detail: "The scorecard has no independent signature or verification binding.",
-      };
-    }
-    const status = proofText(raw, ["status", "verdict", "result", "outcome"])?.toLowerCase();
-    if (status && FAILED_STATUS.test(status)) {
-      return { source: "Evals scorecard", status: "rejected", detail: "The scorecard result failed." };
-    }
-    if (status && UNPROVEN_STATUS.test(status)) {
-      return { source: "Evals scorecard", status: "unverified", detail: `The scorecard result is ${status}.` };
-    }
-    const id = proofText(raw, ["iteration", "scorecard", "id"]);
-    return {
-      source: "Evals scorecard",
-      status: "verified",
-      detail: id ? `Signed scorecard ${id}.` : "Signed scorecard.",
-    };
-  }
-
   if (looksGate) {
     return {
       source: "Implementation evidence",
@@ -337,7 +318,7 @@ export function classifyProofRecord(raw: unknown, context: string): ProofRecordV
   return {
     source: "Unrecognised record",
     status: "unverified",
-    detail: "The record is not a recognised bloodproof acceptance record or evals scorecard.",
+    detail: "The record is not a trusted bloodproof evidence summary.",
   };
 }
 
@@ -455,8 +436,21 @@ function parseCapabilities(raw: unknown): Map<string, RuntimeState> | undefined 
   return capabilities;
 }
 
-/** Validate a recorded capability probe; anything ungrounded stays Unknown. */
-export function parseRuntimeProbe(value: unknown, productId: string, context = "runtimeProbe"): RuntimeProbe {
+export interface RuntimeProbeVerification {
+  readonly trusted: boolean;
+  readonly reason?: string;
+}
+
+/** Validate a recorded capability probe; producer JSON alone never grounds observed availability. */
+export function parseRuntimeProbe(
+  value: unknown,
+  productId: string,
+  context = "runtimeProbe",
+  verification: RuntimeProbeVerification = {
+    trusted: false,
+    reason: "No operator trust attestation accompanies the runtime probe.",
+  },
+): RuntimeProbe {
   if (!isRecord(value)) {
     return { grounded: false, reason: `${context}: probe record must be an object.`, capabilities: new Map() };
   }
@@ -521,7 +515,7 @@ export function parseRuntimeProbe(value: unknown, productId: string, context = "
     }
   }
   const source = optionalString(record.source ?? record.probe ?? record.evidence, `${context}.source`);
-  return {
+  const parsed: RuntimeProbe = {
     grounded: true,
     service: productId,
     endpoint,
@@ -529,6 +523,14 @@ export function parseRuntimeProbe(value: unknown, productId: string, context = "
     ...(source ? { source } : {}),
     capabilities,
   };
+  if (!verification.trusted) {
+    return {
+      ...parsed,
+      grounded: false,
+      reason: verification.reason ?? "No operator trust attestation accompanies the runtime probe.",
+    };
+  }
+  return parsed;
 }
 
 function runtimeViewFromProbe(
@@ -551,37 +553,36 @@ function unknownRuntime(reason: string): RuntimeCapabilityView {
   return { state: "unknown", label: "Unknown", grounded: false, reason };
 }
 
-function runtimeFromFeatureField(value: unknown, context: string): RuntimeCapabilityView {
+function runtimeFromFeatureField(value: unknown): RuntimeCapabilityView {
   if (value === undefined) return unknownRuntime("No grounded capability probe for this feature.");
-  if (!isRecord(value)) {
-    return unknownRuntime(`${context}: a runtime state needs a recorded capability probe.`);
-  }
-  const state = normalizeRuntimeState(value.state ?? value.status ?? value.result);
-  const unsigned = unsignedMarker(value);
-  if (unsigned) return unknownRuntime(`${context}: runtime evidence is ${unsigned}.`);
-  const endpoint = endpointFromValue(value);
-  const observedAt = observedAtFromValue(value);
-  if (!endpoint || !observedAt) {
-    return unknownRuntime(
-      `${context}: runtime evidence needs a method, path, authentication and observed_at.`,
-    );
-  }
-  return runtimeViewFromProbe(state, endpoint, observedAt, optionalString(value.source, `${context}.source`));
+  return unknownRuntime(
+    "Observed runtime availability is not inferred from producer feature fields; use an operator-trusted runtime probe.",
+  );
+}
+
+export interface FeatureAxisOptions {
+  readonly audience?: "customer" | "public-builder" | "private-engineering";
 }
 
 /** Parse per-feature fields without applying product-level defaults. */
-export function deriveFeatureAxisFields(entry: Record<string, unknown>, context: string): FeatureAxisFields {
+export function deriveFeatureAxisFields(
+  entry: Record<string, unknown>,
+  context: string,
+  options: FeatureAxisOptions = {},
+): FeatureAxisFields {
+  const publicView = options.audience === "public-builder" || options.audience === "customer";
   const lifecycleRaw = entry.lifecycle ?? entry.code_lifecycle ?? entry.codeLifecycle ?? entry.status ?? entry.state;
   const lifecycle = normalizeLifecycle(lifecycleRaw, context);
   const release = releaseFieldsFromFeature(entry, context);
   const capabilityIds = capabilityIdsFromFeature(entry, context);
-  const proofRecords = proofRecordsFromFeature(entry).map((record, index) =>
-    classifyProofRecord(record, `${context}.proof[${index}]`),
-  );
-  const runtime = runtimeFromFeatureField(
-    entry.runtime ?? entry.runtimeCapability ?? entry.runtime_capability,
-    `${context}.runtime`,
-  );
+  const proofRecords = publicView
+    ? []
+    : proofRecordsFromFeature(entry).map((record, index) =>
+        classifyProofRecord(record, `${context}.proof[${index}]`),
+      );
+  const runtime = publicView
+    ? unknownRuntime("Observed runtime availability is available only to private-engineering builds.")
+    : runtimeFromFeatureField(entry.runtime ?? entry.runtimeCapability ?? entry.runtime_capability);
   return {
     lifecycle,
     releaseAvailability: release.availability,
@@ -603,8 +604,115 @@ function featureIdsFromEvidenceRecord(raw: Record<string, unknown>, context: str
   });
 }
 
-/** Parse a product-level proof/evidence file without trusting its claims. */
-export function parseEvidenceReport(value: unknown, file: string): EvidenceReport {
+export interface EvidenceReportOptions {
+  readonly audience: "customer" | "public-builder" | "private-engineering";
+  readonly productId: string;
+  readonly edition: string;
+  readonly evidenceFile: string;
+  readonly evidenceSha256: string;
+  readonly trust?: EvidenceTrust;
+}
+
+const EVIDENCE_WRAPPER_KEYS = new Set([
+  "feature",
+  "features",
+  "feature_id",
+  "featureId",
+  "feature_ids",
+  "featureIds",
+  "scope",
+  "appliesTo",
+  "summary",
+]);
+
+function verifyBloodproofEntry(
+  entry: Record<string, unknown>,
+  context: string,
+  featureIds: readonly string[],
+  appliesToAll: boolean,
+  options: EvidenceReportOptions,
+): ProofRecordView {
+  const hasSummary = Object.prototype.hasOwnProperty.call(entry, "summary");
+  if (hasSummary) {
+    for (const key of Object.keys(entry)) {
+      if (!EVIDENCE_WRAPPER_KEYS.has(key)) {
+        return {
+          source: "Bloodproof record",
+          status: "unverified",
+          detail: `Unsupported evidence record field ${key}.`,
+        };
+      }
+    }
+  } else if (
+    ["feature", "features", "feature_id", "featureId", "feature_ids", "featureIds", "scope", "appliesTo"].some(
+      (key) => Object.prototype.hasOwnProperty.call(entry, key),
+    )
+  ) {
+    return {
+      source: "Bloodproof record",
+      status: "unverified",
+      detail: "Evidence records with a feature target must wrap the exporter summary in summary.",
+    };
+  }
+  const summaryRaw = hasSummary ? entry.summary : entry;
+  const validation = validateBloodproofSummary(summaryRaw, context);
+  if (!validation.ok) {
+    return {
+      source: "Bloodproof record",
+      status: "unverified",
+      detail: `The bloodproof summary is not trusted: ${validation.reason}`,
+    };
+  }
+  const summary = validation.summary;
+  if (summary.acceptance_verdict === "rejected") {
+    return {
+      source: "Bloodproof record",
+      status: "rejected",
+      detail: "The bloodproof summary reports a rejected verdict.",
+    };
+  }
+  if (summary.acceptance_verdict !== "accepted") {
+    return {
+      source: "Bloodproof record",
+      status: "unverified",
+      detail: "The bloodproof summary reports an unverified verdict.",
+    };
+  }
+  if (appliesToAll || featureIds.length === 0) {
+    return {
+      source: "Bloodproof record",
+      status: "unverified",
+      detail: "Accepted bloodproof evidence must bind at least one explicit feature in the operator trust input.",
+    };
+  }
+  const match = matchBloodproofTrust(summary, {
+    productId: options.productId,
+    edition: options.edition,
+    evidenceFile: options.evidenceFile,
+    evidenceSha256: options.evidenceSha256,
+    featureIds,
+    trust: options.trust,
+  });
+  if (!match.ok) {
+    return {
+      source: "Bloodproof record",
+      status: "unverified",
+      detail: match.reason ?? "The bloodproof evidence is not bound by the operator trust input.",
+    };
+  }
+  return {
+    source: "Bloodproof acceptance record",
+    status: "verified",
+    detail: `Trusted acceptance record (subject ${summary.subject}, edition ${options.edition}, features ${featureIds.join(", ")}, commit ${summary.commit_sha}, tree ${summary.tree_oid}, sequence ${summary.as_of_seq}, tier ${summary.tier}).`,
+  };
+}
+
+/** Parse a product-level evidence file; only private-engineering with an operator trust input can verify it. */
+export function parseEvidenceReport(
+  value: unknown,
+  file: string,
+  options?: EvidenceReportOptions,
+): EvidenceReport {
   let schema: string | undefined;
   let entries: unknown[];
   if (Array.isArray(value)) entries = value;
@@ -619,20 +727,39 @@ export function parseEvidenceReport(value: unknown, file: string): EvidenceRepor
   } else {
     entries = [];
   }
+  const effectiveOptions: EvidenceReportOptions = options ?? {
+    audience: "public-builder",
+    productId: "",
+    edition: "",
+    evidenceFile: file,
+    evidenceSha256: "",
+  };
+  const privateEngineering = effectiveOptions.audience === "private-engineering";
   const records: EvidenceRecordView[] = entries.map((entry, index) => {
     const context = `${file}.records[${index}]`;
     need(isRecord(entry), `${context}: evidence record must be an object`);
-    const featureIds = featureIdsFromEvidenceRecord(entry, context);
+    const featureIds = featureIdsFromEvidenceRecord(entry, context).filter(
+      (id) => id !== "*" && id !== "all",
+    );
     const appliesToAll =
       entry.scope === "all" ||
       entry.appliesTo === "all" ||
-      featureIds.includes("*") ||
-      featureIds.includes("all");
-    return {
-      featureIds: featureIds.filter((id) => id !== "*" && id !== "all"),
-      appliesToAll,
-      view: classifyProofRecord(entry, context),
-    };
+      featureIdsFromEvidenceRecord(entry, context).some((id) => id === "*" || id === "all");
+    if (!privateEngineering) {
+      return {
+        featureIds,
+        appliesToAll,
+        view: {
+          source: "Proof evidence",
+          status: "unverified",
+          detail: "Proof details are available only to private-engineering builds.",
+        },
+      };
+    }
+    const view = looksLikeBloodproof(entry)
+      ? verifyBloodproofEntry(entry, context, featureIds, appliesToAll, effectiveOptions)
+      : classifyProofRecord(entry, context);
+    return { featureIds, appliesToAll, view };
   });
   return { ...(schema ? { schema } : {}), records };
 }

@@ -34,6 +34,13 @@ export {
   proofViewFromRecords,
 } from "./docs-hub/status-axes.ts";
 export { emptyFiveFaceMap, parseFacesReport } from "./docs-hub/five-faces.ts";
+export {
+  matchBloodproofTrust,
+  matchRuntimeProbeTrust,
+  sha256Hex,
+  validateBloodproofSummary,
+  validateEvidenceTrust,
+} from "./docs-hub/evidence-trust.ts";
 
 export interface DocsHubBuildResult {
   readonly outDir: string;
@@ -42,12 +49,17 @@ export interface DocsHubBuildResult {
 }
 
 /** Build a static docs hub into a fresh directory. Validation happens before any write. */
-export function buildDocsHub(profileInput: unknown, inputDir: string, outDir: string): DocsHubBuildResult {
+export function buildDocsHub(
+  profileInput: unknown,
+  inputDir: string,
+  outDir: string,
+  trustInput?: unknown,
+): DocsHubBuildResult {
   const profileRaw =
     typeof profileInput === "string"
       ? parseJsonStrict(readFileSync(profileInput, "utf8"), profileInput)
       : profileInput;
-  const site = loadSite(profileRaw, inputDir);
+  const site = loadSite(profileRaw, inputDir, trustInput);
   const rendered = renderSite(site);
   const inventory = buildInventory(rendered.files);
   const files = new Map(rendered.files);
@@ -74,12 +86,12 @@ export function buildDocsHub(profileInput: unknown, inputDir: string, outDir: st
 }
 
 if (import.meta.main) {
-  const [profilePath, inputDir, outDir] = Bun.argv.slice(2);
+  const [profilePath, inputDir, outDir, trustPath] = Bun.argv.slice(2);
   if (!profilePath || !inputDir || !outDir) {
-    console.error("Expected profile.json, input directory and fresh output directory");
+    console.error("Expected profile.json, input directory, fresh output directory and optional trust file");
     process.exit(1);
   }
   const profile = parseJsonStrict(readFileSync(profilePath, "utf8"), profilePath);
-  const result = buildDocsHub(profile, inputDir, outDir);
+  const result = buildDocsHub(profile, inputDir, outDir, trustPath);
   console.log(`built docs hub into ${result.outDir} (${result.files.length} files)`);
 }

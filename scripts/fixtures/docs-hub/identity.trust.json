@@ -1,0 +1,30 @@
+{
+  "schema": "rebel.evidence-trust/v1",
+  "attestations": [
+    {
+      "product": "identity",
+      "file": "identity.evidence.json",
+      "sha256": "e692412f59c35de9db05863d58ef09d39770520afe13c81a6228cb69bfe1d84d",
+      "subject": "identity",
+      "edition": "v0.0.12",
+      "features": [
+        {
+          "feature": "IDN-F-001",
+          "commit_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "tree_oid": "cccccccccccccccccccccccccccccccccccccccc",
+          "as_of_seq": 7,
+          "tier": 2
+        }
+      ]
+    }
+  ],
+  "runtimeProbes": [
+    {
+      "product": "identity",
+      "file": "identity.runtime.json",
+      "sha256": "be22640ed8f430813d3c9f92abc45635b52cf31383275d4eed9c8153dcbaba39",
+      "edition": "v0.0.12",
+      "service": "identity"
+    }
+  ]
+}
