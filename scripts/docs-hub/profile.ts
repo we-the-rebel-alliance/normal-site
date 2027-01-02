@@ -344,7 +344,7 @@ function resolveInside(inputDir: string, relative: string, label: string): strin
   return realFull;
 }
 
-function parseJsonStrict(raw: string, label: string): unknown {
+export function parseJsonStrict(raw: string, label: string): unknown {
   let index = 0;
   const len = raw.length;
   const fail = (message: string): never => {
@@ -502,13 +502,19 @@ export function assertPublicSafe(value: unknown, context: string): void {
     { regex: /[A-Za-z]:\\/u, reason: "local filesystem path" },
     { regex: /file:\/\//iu, reason: "local file reference" },
     { regex: /\b[0-9a-f]{40}\b/iu, reason: "full commit hash" },
+    {
+      regex: /\b(?:cargo|bun|npm|pnpm|yarn|pytest|unittest|go)\s+test\b/iu,
+      reason: "internal verification command",
+    },
+    { regex: /\bvitest\b/iu, reason: "internal verification command" },
+    { regex: /\bmake\s+verify\b/iu, reason: "internal verification command" },
   ];
   const checkString = (text: string, field: string) => {
     visibilityPattern.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = visibilityPattern.exec(text)) !== null) {
       const raw = match[1] ?? match[2] ?? match[3] ?? "";
-      need(raw.trim() === "public", `${context}: non-public visibility in ${field}`);
+      need(raw === "public", `${context}: non-public visibility in ${field}`);
     }
     for (const { regex, reason } of patterns) {
       need(!regex.test(text), `${context}: ${reason} in ${field}`);
@@ -535,7 +541,7 @@ export function assertPublicSafe(value: unknown, context: string): void {
       }
       if (key === "visibility" || key === "x-visibility") {
         need(
-          typeof child === "string" && child.trim() === "public",
+          typeof child === "string" && child === "public",
           `${context}: visibility must be "public" in ${field}.${key}`,
         );
       }
@@ -656,8 +662,8 @@ function loadFeatureMatrixRaw(
     if (audience === "public-builder") {
       need(!pathValue, `${file}: internal source path in ${id}`);
       need(witnesses.length === 0, `${file}: private source witnesses in ${id}`);
-      need(entry.visibility === undefined || String(entry.visibility).trim() === "public", `${file}: non-public visibility in ${id}`);
-      need(entry["x-visibility"] === undefined || String(entry["x-visibility"]).trim() === "public", `${file}: non-public visibility in ${id}`);
+      need(entry.visibility === undefined || entry.visibility === "public", `${file}: non-public visibility in ${id}`);
+      need(entry["x-visibility"] === undefined || entry["x-visibility"] === "public", `${file}: non-public visibility in ${id}`);
       need(gateRaw === undefined, `${file}: verification gate is reserved for private-engineering in ${id}`);
     }
     const gate = audience === "private-engineering" ? optionalString(gateRaw, `${context}.gate`) : undefined;
@@ -834,44 +840,40 @@ function inputFileExists(inputDir: string, relative: string): boolean {
   }
 }
 
-function stripCssComments(css: string): string {
-  let out = "";
-  let index = 0;
-  while (index < css.length) {
-    if (css[index] === "/" && css[index + 1] === "*") {
-      const end = css.indexOf("*/", index + 2);
-      if (end === -1) throw new Error("brand.themeCss has an unterminated comment");
-      out += " ";
-      index = end + 2;
-      continue;
-    }
-    if (css[index] === "*" && css[index + 1] === "/") {
-      throw new Error("brand.themeCss has a stray comment terminator");
-    }
-    out += css[index];
-    index += 1;
-  }
-  return out;
+type ThemeDeclaration = readonly [property: string, value: string];
+
+interface ThemeRule {
+  readonly kind: "rule";
+  readonly selector: string;
+  readonly declarations: readonly ThemeDeclaration[];
 }
+
+interface ThemeMedia {
+  readonly kind: "media";
+  readonly query: string;
+  readonly rules: readonly ThemeRule[];
+}
+
+type ThemeNode = ThemeRule | ThemeMedia;
 
 function isSafeBrandValue(value: string): boolean {
   if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u.test(value)) return true;
   if (value === "0") return true;
   if (/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:px|rem|em|%)$/u.test(value)) return true;
-  const fontToken = String.raw`(?:["'][A-Za-z0-9 ._-]+["']|[A-Za-z0-9-][A-Za-z0-9 _-]*)`;
+  const fontToken = String.raw`(?:"[A-Za-z0-9 ._-]+"|'[A-Za-z0-9 ._-]+'|[A-Za-z0-9-][A-Za-z0-9 _-]*)`;
   return new RegExp(`^${fontToken}(?:\\s*,\\s*${fontToken})*$`, "u").test(value);
 }
 
-function validateThemeCss(css: string): void {
+function parseThemeCss(css: string): ThemeNode[] {
   need(!css.includes("\\"), "brand.themeCss must not contain CSS escapes or backslashes");
-  const stripped = stripCssComments(css);
-  need(!/@import\b/iu.test(stripped), "brand.themeCss must not import another stylesheet");
-  need(!/\burl\s*\(/iu.test(stripped), "brand.themeCss must not use url()");
-  need(!/\bimage-set\s*\(/iu.test(stripped), "brand.themeCss must not use image-set()");
-  need(!/\bexpression\s*\(/iu.test(stripped), "brand.themeCss must not use expression()");
-  need(!/data:/iu.test(stripped), "brand.themeCss must not use data: URLs");
+  need(!css.includes("/*") && !css.includes("*/"), "brand.themeCss must not contain comments");
+  need(!/@import\b/iu.test(css), "brand.themeCss must not import another stylesheet");
+  need(!/\burl\s*\(/iu.test(css), "brand.themeCss must not use url()");
+  need(!/\bimage-set\s*\(/iu.test(css), "brand.themeCss must not use image-set()");
+  need(!/\bexpression\s*\(/iu.test(css), "brand.themeCss must not use expression()");
+  need(!/data:/iu.test(css), "brand.themeCss must not use data: URLs");
   need(
-    !/@(?:charset|namespace|font-face|supports|layer|scope)\b/iu.test(stripped),
+    !/@(?:charset|namespace|font-face|supports|layer|scope)\b/iu.test(css),
     "brand.themeCss contains an unsupported at-rule",
   );
   const selectorMode = String.raw`(?:light|dark|system)`;
@@ -881,11 +883,12 @@ function validateThemeCss(css: string): void {
   const validSelector = (selector: string): boolean =>
     selector === ":root" || attrPattern.test(selector) || combinedPattern.test(selector);
   let index = 0;
-  const len = stripped.length;
+  const len = css.length;
   const skipWs = () => {
-    while (index < len && /\s/u.test(stripped[index]!)) index += 1;
+    while (index < len && /\s/u.test(css[index]!)) index += 1;
   };
-  const parseDeclarations = (body: string): void => {
+  const parseDeclarations = (body: string): ThemeDeclaration[] => {
+    const declarations: ThemeDeclaration[] = [];
     for (const part of body.split(";")) {
       const declaration = part.trim();
       if (!declaration) continue;
@@ -897,24 +900,30 @@ function validateThemeCss(css: string): void {
       need(value.length > 0, `brand.themeCss has an empty value for ${property}`);
       need(!/[{};\\<>@]|:\/\//u.test(value), `brand.themeCss has an unsafe value for ${property}`);
       need(isSafeBrandValue(value), `brand.themeCss has an unsafe value for ${property}: ${value}`);
+      declarations.push([property, value]);
     }
+    return declarations;
   };
-  const parseBlocks = (inMedia: boolean): void => {
+  const parseNodes = (inMedia: boolean): ThemeNode[] => {
+    const nodes: ThemeNode[] = [];
     while (true) {
       skipWs();
-      if (index >= len) break;
-      if (stripped[index] === "}") {
+      if (index >= len) {
+        if (inMedia) throw new Error("brand.themeCss is missing a closing brace");
+        break;
+      }
+      if (css[index] === "}") {
         if (inMedia) break;
         throw new Error("brand.themeCss has an unexpected closing brace");
       }
       const start = index;
-      while (index < len && stripped[index] !== "{" && stripped[index] !== "}" && stripped[index] !== ";") {
+      while (index < len && css[index] !== "{" && css[index] !== "}" && css[index] !== ";") {
         index += 1;
       }
-      if (index >= len || stripped[index] !== "{") {
+      if (index >= len || css[index] !== "{") {
         throw new Error("brand.themeCss contains an incomplete or unsupported rule");
       }
-      const selector = stripped.slice(start, index).trim();
+      const selector = css.slice(start, index).trim();
       index += 1;
       if (selector.startsWith("@")) {
         need(!inMedia, "brand.themeCss must not nest at-rules");
@@ -922,26 +931,55 @@ function validateThemeCss(css: string): void {
           /^@media\s*\(\s*prefers-color-scheme\s*:\s*(?:dark|light)\s*\)$/iu.test(selector),
           `brand.themeCss allows only @media (prefers-color-scheme: dark|light) blocks: ${selector}`,
         );
-        parseBlocks(true);
+        const children = parseNodes(true);
+        need(
+          children.every((child): child is ThemeRule => child.kind === "rule"),
+          "brand.themeCss must not nest at-rules",
+        );
         skipWs();
-        need(stripped[index] === "}", "brand.themeCss is missing a closing brace");
+        need(css[index] === "}", "brand.themeCss is missing a closing brace");
         index += 1;
+        nodes.push({ kind: "media", query: selector, rules: children });
         continue;
       }
       need(validSelector(selector), `brand.themeCss selector is not allowed: ${selector}`);
       const bodyStart = index;
-      while (index < len && stripped[index] !== "}") {
-        need(stripped[index] !== "{", "brand.themeCss must not nest braces");
+      while (index < len && css[index] !== "}") {
+        need(css[index] !== "{", "brand.themeCss must not nest braces");
         index += 1;
       }
       need(index < len, "brand.themeCss is missing a closing brace");
-      parseDeclarations(stripped.slice(bodyStart, index));
+      const declarations = parseDeclarations(css.slice(bodyStart, index));
       index += 1;
+      nodes.push({ kind: "rule", selector, declarations });
     }
+    return nodes;
   };
-  parseBlocks(false);
+  const nodes = parseNodes(false);
   skipWs();
   need(index === len, "brand.themeCss contains trailing content");
+  return nodes;
+}
+
+function serializeThemeCss(nodes: readonly ThemeNode[]): string {
+  const serializeRule = (rule: ThemeRule, indent: string): string => {
+    const lines = [`${indent}${rule.selector} {`];
+    for (const [property, value] of rule.declarations) {
+      lines.push(`${indent}  ${property}: ${value};`);
+    }
+    lines.push(`${indent}}`);
+    return lines.join("\n");
+  };
+  const parts: string[] = [];
+  for (const node of nodes) {
+    if (node.kind === "media") {
+      const inner = node.rules.map((rule) => serializeRule(rule, "  ")).join("\n");
+      parts.push(`${node.query} {\n${inner}\n}`);
+    } else {
+      parts.push(serializeRule(node, ""));
+    }
+  }
+  return parts.join("\n");
 }
 
 function loadThemeCss(inputDir: string, brand: BrandProfile, audience: Audience): string {
@@ -955,13 +993,13 @@ function loadThemeCss(inputDir: string, brand: BrandProfile, audience: Audience)
   } else {
     css = raw;
   }
-  validateThemeCss(css);
+  const canonical = serializeThemeCss(parseThemeCss(css));
   need(
-    !/fonts\.googleapis|fonts\.gstatic|unpkg\.com|jsdelivr|cdnjs/iu.test(css),
+    !/fonts\.googleapis|fonts\.gstatic|unpkg\.com|jsdelivr|cdnjs/iu.test(canonical),
     "brand.themeCss must not reference an external CDN",
   );
-  if (audience === "public-builder") assertPublicSafe(css, "brand.themeCss");
-  return css.trim();
+  if (audience === "public-builder") assertPublicSafe(canonical, "brand.themeCss");
+  return canonical;
 }
 
 /** Load and validate every input for a profile before any rendering starts. */

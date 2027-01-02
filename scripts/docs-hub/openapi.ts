@@ -32,6 +32,7 @@ export interface OperationAuth {
   readonly specified: boolean;
   readonly origin?: "operation" | "document" | "absent";
   readonly policyAuth?: string;
+  readonly requirementGroups?: readonly (readonly string[])[];
 }
 
 export interface OperationParameter {
@@ -151,6 +152,10 @@ function unescapeToken(token: string): string {
   return token.replaceAll("~1", "/").replaceAll("~0", "~");
 }
 
+function isLocalPointer(ref: string): boolean {
+  return ref === "" || ref === "#" || ref.startsWith("#/");
+}
+
 /** Parse a local JSON Pointer reference into decoded tokens. */
 export function parsePointer(ref: string): string[] {
   if (ref === "" || ref === "#") return [];
@@ -192,7 +197,7 @@ export function resolvePointer(document: unknown, ref: string): unknown {
 export function deref(document: JsonObject, value: unknown, seen: Set<string> = new Set()): unknown {
   if (!isRecord(value) || typeof value.$ref !== "string") return value;
   const ref = value.$ref;
-  if (!ref.startsWith("#/")) throw new Error(`Unsupported external reference: ${ref}`);
+  if (!isLocalPointer(ref)) throw new Error(`Unsupported external reference: ${ref}`);
   if (seen.has(ref)) return value;
   const target = resolvePointer(document, ref);
   if (target === undefined) return value;
@@ -219,7 +224,7 @@ function assertLocalRefs(value: unknown, context: string, seen: Set<unknown> = n
     return;
   }
   const record = value as JsonObject;
-  if (typeof record.$ref === "string" && !record.$ref.startsWith("#/")) {
+  if (typeof record.$ref === "string" && !isLocalPointer(record.$ref)) {
     throw new Error(`Unsupported external reference in ${context}: ${record.$ref}`);
   }
   for (const child of Object.values(record)) assertLocalRefs(child, context, seen);
@@ -240,7 +245,7 @@ function resolvePathItemRecord(
   if (typeof raw.$ref !== "string") return { item: raw };
   const ref = raw.$ref;
   if (seen.has(ref)) throw new Error(`Cyclic Path Item reference at ${label}: ${ref}`);
-  if (!ref.startsWith("#/")) {
+  if (!isLocalPointer(ref)) {
     throw new Error(`Unsupported Path Item reference at ${label}: ${ref}`);
   }
   const next = new Set(seen);
@@ -421,6 +426,10 @@ export function classifyOperationAuth(
   }
   const schemes = collectSchemes(effective);
   const suffix = hasOwnSecurity ? "" : " (document default)";
+  const requirementGroups = (requirements: readonly unknown[]): string[][] =>
+    requirements
+      .filter(isRecord)
+      .map((requirement) => Object.keys(requirement).sort());
   if (hasEmptyRequirement(effective)) {
     const named = effective.filter((item) => isRecord(item) && Object.keys(item).length > 0);
     if (named.length === 0) {
@@ -430,6 +439,7 @@ export function classifyOperationAuth(
         schemes: [],
         specified: true,
         origin: source,
+        requirementGroups: [],
       };
     }
     return {
@@ -438,6 +448,7 @@ export function classifyOperationAuth(
       schemes,
       specified: true,
       origin: source,
+      requirementGroups: requirementGroups(named),
     };
   }
   return {
@@ -446,6 +457,7 @@ export function classifyOperationAuth(
     schemes,
     specified: true,
     origin: source,
+    requirementGroups: requirementGroups(effective),
   };
 }
 
@@ -734,7 +746,7 @@ export function buildSchemaNode(
   if (typeof schema.$ref === "string") {
     const ref = schema.$ref;
     const refName = refNameFor(ref);
-    if (!ref.startsWith("#/")) {
+    if (!isLocalPointer(ref)) {
       throw new Error(`Unsupported external schema reference: ${ref}`);
     }
     if (stack.includes(ref)) {
@@ -901,6 +913,53 @@ interface ExampleBudget {
 
 const MAX_EXAMPLE_PROPERTIES = 16;
 
+function defineExampleKey(target: JsonObject, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+}
+
+function collectRequiredNames(document: JsonObject, schema: unknown, seen: Set<unknown> = new Set()): Set<string> {
+  const names = new Set<string>();
+  if (!isRecord(schema) || seen.has(schema)) return names;
+  seen.add(schema);
+  if (typeof schema.$ref === "string" && isLocalPointer(schema.$ref)) {
+    const target = resolvePointer(document, schema.$ref);
+    if (target !== undefined) {
+      for (const name of collectRequiredNames(document, target, seen)) names.add(name);
+    }
+  }
+  if (Array.isArray(schema.required)) {
+    for (const item of schema.required) if (typeof item === "string") names.add(item);
+  }
+  for (const key of ["allOf", "oneOf", "anyOf"] as const) {
+    const list = schema[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      for (const name of collectRequiredNames(document, item, seen)) names.add(name);
+    }
+  }
+  seen.delete(schema);
+  return names;
+}
+
+function capExampleObject(
+  object: JsonObject,
+  requiredSibling: readonly string[],
+  requiredAll: ReadonlySet<string>,
+): JsonObject {
+  const siblingRequired = new Set(requiredSibling);
+  const keys = Object.keys(object);
+  const ordered = [
+    ...keys.filter((key) => siblingRequired.has(key)),
+    ...keys.filter((key) => !siblingRequired.has(key) && requiredAll.has(key)),
+    ...keys.filter((key) => !siblingRequired.has(key) && !requiredAll.has(key)),
+  ];
+  const capped: JsonObject = {};
+  for (const key of ordered.slice(0, MAX_EXAMPLE_PROPERTIES)) {
+    defineExampleKey(capped, key, object[key]);
+  }
+  return capped;
+}
+
 function buildExample(
   document: JsonObject,
   schema: unknown,
@@ -912,7 +971,7 @@ function buildExample(
   budget.remaining -= 1;
   if (!isRecord(schema)) return schema === true ? "value" : null;
   if (typeof schema.$ref === "string") {
-    if (!schema.$ref.startsWith("#/")) {
+    if (!isLocalPointer(schema.$ref)) {
       throw new Error(`Unsupported external schema reference: ${schema.$ref}`);
     }
     if (stack.includes(schema.$ref)) return null;
@@ -938,32 +997,43 @@ function buildExample(
     }
   }
   if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
-    const merged: JsonObject = {};
-    for (const item of schema.allOf) {
-      const sample = buildExample(document, item, stack, depth + 1, budget);
-      if (isRecord(sample)) Object.assign(merged, sample);
+    const samples = schema.allOf.map((item) =>
+      buildExample(document, item, stack, depth + 1, budget),
+    );
+    const objectSamples = samples.filter((sample): sample is JsonObject => isRecord(sample));
+    if (objectSamples.length > 0) {
+      const merged: JsonObject = {};
+      for (const sample of objectSamples) {
+        for (const [key, value] of Object.entries(sample)) defineExampleKey(merged, key, value);
+      }
+      result = isRecord(result) ? { ...merged, ...result } : merged;
+    } else if (result === undefined) {
+      result = samples.find((value) => value !== undefined && value !== null) ?? samples[0];
     }
-    result = isRecord(result) ? { ...merged, ...result } : merged;
   }
   const typeName = schemaTypeName(schema);
-  if (typeName === "object" || isRecord(schema.properties) || schema.additionalProperties !== undefined) {
+  const objectLike =
+    typeName === "object" ||
+    isRecord(schema.properties) ||
+    schema.additionalProperties !== undefined ||
+    isRecord(result);
+  if (objectLike) {
     const out: JsonObject = isRecord(result) ? { ...result } : {};
     const properties = isRecord(schema.properties) ? schema.properties : {};
     const required = Array.isArray(schema.required)
       ? schema.required.filter((item): item is string => typeof item === "string")
       : [];
+    const requiredAll = collectRequiredNames(document, schema);
     const names = Object.keys(properties);
     const ordered = [
       ...names.filter((name) => required.includes(name)),
       ...names.filter((name) => !required.includes(name)),
     ];
-    let count = Object.keys(out).length;
     for (const name of ordered) {
-      if (count >= MAX_EXAMPLE_PROPERTIES || budget.remaining <= 0) break;
-      out[name] = buildExample(document, properties[name], stack, depth + 1, budget);
-      count += 1;
+      if (budget.remaining <= 0) break;
+      defineExampleKey(out, name, buildExample(document, properties[name], stack, depth + 1, budget));
     }
-    return out;
+    return capExampleObject(out, required, requiredAll);
   }
   if (result !== undefined) return result;
   if (typeName === "array" || schema.items !== undefined) {

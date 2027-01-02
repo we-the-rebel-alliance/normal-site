@@ -2,10 +2,10 @@
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { loadSite } from "./docs-hub/profile.ts";
+import { loadSite, parseJsonStrict } from "./docs-hub/profile.ts";
 import { buildInventory, loadAssetFiles, renderSite } from "./docs-hub/render.ts";
 
-export { loadSite, validateProfile, assertPublicSafe } from "./docs-hub/profile.ts";
+export { loadSite, validateProfile, assertPublicSafe, parseJsonStrict } from "./docs-hub/profile.ts";
 export {
   canonicalOperationKey,
   canonicalPathTemplate,
@@ -31,7 +31,9 @@ export interface DocsHubBuildResult {
 /** Build a static docs hub into a fresh directory. Validation happens before any write. */
 export function buildDocsHub(profileInput: unknown, inputDir: string, outDir: string): DocsHubBuildResult {
   const profileRaw =
-    typeof profileInput === "string" ? JSON.parse(readFileSync(profileInput, "utf8")) : profileInput;
+    typeof profileInput === "string"
+      ? parseJsonStrict(readFileSync(profileInput, "utf8"), profileInput)
+      : profileInput;
   const site = loadSite(profileRaw, inputDir);
   const rendered = renderSite(site);
   const inventory = buildInventory(rendered.files);
@@ -64,7 +66,7 @@ if (import.meta.main) {
     console.error("Expected profile.json, input directory and fresh output directory");
     process.exit(1);
   }
-  const profile = JSON.parse(readFileSync(profilePath, "utf8"));
+  const profile = parseJsonStrict(readFileSync(profilePath, "utf8"), profilePath);
   const result = buildDocsHub(profile, inputDir, outDir);
   console.log(`built docs hub into ${result.outDir} (${result.files.length} files)`);
 }

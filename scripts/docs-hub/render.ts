@@ -359,15 +359,22 @@ function describeScheme(scheme: {
   return parts.join(" ").trim() || "custom";
 }
 
+function sanitizeCurlComment(value: string): string {
+  return value.replace(/[\x00-\x1f\x7f\u0085\u2028\u2029]+/gu, " ");
+}
+
 function curlTemplate(operation: Operation): string {
   const baseRaw = operation.runtimePath?.trim();
   const commands: string[] = [];
   const comments: string[] = [];
   let url: string;
   if (isSocketTransport(operation)) {
+    const http2 = /http\s*\/?\s*2|prior[\s_-]*knowledge/iu.test(listenerText(operation.listener));
     url = `http://localhost${operation.path}`;
     comments.push("# Socket-only listener: connect over the local Unix socket or named pipe (--unix-socket shown).");
-    commands.push(`curl -X ${operation.method} -g --unix-socket '<socket-path>' ${shellQuote(url)}`);
+    commands.push(
+      `curl -X ${operation.method} -g${http2 ? " --http2-prior-knowledge" : ""} --unix-socket '<socket-path>' ${shellQuote(url)}`,
+    );
   } else {
     let base = "https://api.example.invalid";
     if (baseRaw && /^https?:\/\//iu.test(baseRaw)) base = baseRaw.replace(/\/+$/u, "");
@@ -378,25 +385,50 @@ function curlTemplate(operation: Operation): string {
   commands.push('  -H "Accept: application/json"');
   const schemeNames = operation.auth.schemes ?? [];
   const schemeDefs = new Map(operation.securitySchemes.map((scheme) => [scheme.name, scheme]));
-  const bearerSchemes = schemeNames.filter((name) => {
+  const groups =
+    operation.auth.requirementGroups && operation.auth.requirementGroups.length > 0
+      ? operation.auth.requirementGroups
+      : schemeNames.map((name) => [name]);
+  const allNames: string[] = [];
+  for (const group of groups) {
+    for (const name of group) {
+      if (!allNames.includes(name)) allNames.push(name);
+    }
+  }
+  const bearerNames = allNames.filter((name) => {
     const scheme = schemeDefs.get(name);
     return scheme !== undefined && scheme.type.toLowerCase() === "http" && scheme.scheme.toLowerCase() === "bearer";
   });
-  if (bearerSchemes.length > 0) {
+  if (bearerNames.length > 0) {
     commands.push('  -H "Authorization: Bearer <TOKEN>"');
-    for (const name of schemeNames) {
-      if (bearerSchemes.includes(name)) continue;
+    for (const name of allNames) {
+      if (bearerNames.includes(name)) continue;
       const scheme = schemeDefs.get(name);
-      if (scheme) comments.push(`# alternative auth: ${name} (${describeScheme(scheme)})`);
-    }
-  } else if (schemeNames.length > 0) {
-    for (const name of schemeNames) {
-      const scheme = schemeDefs.get(name);
-      comments.push(
-        scheme
-          ? `# auth: ${name} (${describeScheme(scheme)}); add credentials for this scheme`
-          : `# auth: ${name} (scheme not declared in the document)`,
+      const description = scheme ? describeScheme(scheme) : "scheme not declared in the document";
+      const nameGroups = groups.filter((group) => group.includes(name));
+      const jointWithBearer = nameGroups.find((group) =>
+        group.some((other) => other !== name && bearerNames.includes(other)),
       );
+      if (jointWithBearer) {
+        const others = jointWithBearer.filter((other) => other !== name);
+        comments.push(`# auth: ${name} (${description}); jointly required with ${others.join(" + ")}`);
+      } else {
+        comments.push(`# alternative auth: ${name} (${description})`);
+      }
+    }
+  } else if (allNames.length > 0) {
+    for (const name of allNames) {
+      const scheme = schemeDefs.get(name);
+      const description = scheme ? describeScheme(scheme) : "scheme not declared in the document";
+      const jointGroup = groups.find((group) => group.includes(name) && group.length > 1);
+      if (jointGroup) {
+        const others = jointGroup.filter((other) => other !== name);
+        comments.push(`# auth: ${name} (${description}); jointly required with ${others.join(" + ")}`);
+      } else if (scheme) {
+        comments.push(`# auth: ${name} (${description}); add credentials for this scheme`);
+      } else {
+        comments.push(`# auth: ${name} (scheme not declared in the document)`);
+      }
     }
   } else if (operation.auth.kind === "policy" && operation.auth.policyAuth) {
     comments.push(`# auth: listener policy (${operation.auth.policyAuth}); add credentials as required`);
@@ -414,7 +446,7 @@ function curlTemplate(operation: Operation): string {
     commands.push('  -H "Content-Type: application/json"');
     commands.push(`  --data ${shellQuote(json)}`);
   }
-  return [...comments, commands.join(" \\\n")].join("\n");
+  return [...comments.map(sanitizeCurlComment), commands.join(" \\\n")].join("\n");
 }
 
 const operationDocumentCache = new WeakMap<Operation, Record<string, unknown>>();
@@ -1055,29 +1087,39 @@ ${renderCookbooks(product.cookbooks)}`;
   });
 }
 
+function llmsText(value: unknown): string {
+  return String(value ?? "")
+    .replace(/[\x00-\x1f\x7f\u0085\u2028\u2029]+/gu, " ")
+    .replace(/[<>\[\]()]/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
 function renderLlms(site: LoadedSite): string {
   const brand = site.profile.brand;
-  const lines: string[] = [`# ${brand.name}`, ""];
-  lines.push(brand.tagline || "OpenAPI and feature documentation for the selected services.");
+  const lines: string[] = [`# ${llmsText(brand.name)}`, ""];
+  lines.push(llmsText(brand.tagline) || "OpenAPI and feature documentation for the selected services.");
   lines.push("");
   lines.push(`Canonical: ${brand.docsUrl}/`);
   lines.push("");
   lines.push("## Products");
   lines.push("");
   for (const product of site.products) {
-    lines.push(`### ${product.profile.name} (${product.profile.tag})`);
+    lines.push(`### ${llmsText(product.profile.name)} (${llmsText(product.profile.tag)})`);
     lines.push("");
-    lines.push(product.profile.summary);
+    lines.push(llmsText(product.profile.summary));
     lines.push("");
     lines.push(`- [Product page](products/${product.profile.id}/index.html)`);
     for (const spec of product.specs) {
-      lines.push(`- [OpenAPI ${spec.spec.label}](openapi/${product.profile.id}/${spec.spec.id}.json)`);
+      lines.push(`- [OpenAPI ${llmsText(spec.spec.label)}](openapi/${product.profile.id}/${spec.spec.id}.json)`);
     }
     lines.push(`- Operations: ${product.operations.length}`);
     if (product.featureMatrix) {
       lines.push(`- Features: ${product.featureMatrix.rows.length}`);
       for (const row of product.featureMatrix.rows) {
-        lines.push(`  - ${row.feature.id} ${row.feature.title} (${row.feature.status}; modes: ${row.feature.modes.join(", ")})`);
+        lines.push(
+          `  - ${llmsText(row.feature.id)} ${llmsText(row.feature.title)} (${llmsText(row.feature.status)}; modes: ${llmsText(row.feature.modes.join(", "))})`,
+        );
       }
     }
     lines.push("");
@@ -1268,7 +1310,7 @@ export function buildInventory(files: ReadonlyMap<string, string | Uint8Array>):
       sha256: createHash("sha256").update(bytes).digest("hex"),
     };
   }
-  return `${JSON.stringify({ schema: "rebel.docs-hub-inventory/v1", files: entries }, null, 2)}\n`;
+  return `${JSON.stringify({ schema: "docs-hub.inventory/v1", files: entries }, null, 2)}\n`;
 }
 
 export function loadAssetFiles(): { readonly fonts: readonly string[] } {

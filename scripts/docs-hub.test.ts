@@ -137,7 +137,7 @@ describe("brand-neutral docs hub", () => {
       expect({ file: rel, exists: existsSync(path.join(acme.outDir, rel)) }).toEqual({ file: rel, exists: true });
     }
     const inventory = JSON.parse(acme.files.get("inventory.json")!);
-    expect(inventory.schema).toBe("rebel.docs-hub-inventory/v1");
+    expect(inventory.schema).toBe("docs-hub.inventory/v1");
     expect(Object.keys(inventory.files).length).toBeGreaterThan(20);
     for (const spec of ["identity/http", "models/http", "artifacts/http", "artifacts/studio", "messaging/relay", "messaging/messagingd"]) {
       const specDoc = JSON.parse(acme.files.get(`openapi/${spec}.json`)!);
@@ -527,7 +527,7 @@ describe("brand-neutral docs hub", () => {
     expect(iceCurl).not.toContain("Authorization: Bearer");
 
     const daemonCurl = curlBlockAfter(messaging, 'id="op/messaging:messagingd:1:POST:/v1/device.status"');
-    expect(daemonCurl).toContain("curl -X POST -g --unix-socket '<socket-path>' 'http://localhost/v1/device.status'");
+    expect(daemonCurl).toContain("curl -X POST -g --http2-prior-knowledge --unix-socket '<socket-path>' 'http://localhost/v1/device.status'");
     expect(daemonCurl).toContain("Socket-only listener");
     expect(daemonCurl).not.toContain("127.0.0.1");
   });
@@ -582,6 +582,10 @@ describe("brand-neutral docs hub", () => {
       ":root { --brand-x: expression(alert(1)); }",
       ":root { --brand-x: data:text/css,x; }",
       ":root { --brand-x: #fff; } body { color: red; }",
+      ':root { --brand-font: "a/*"; } body { background: url(https://evil.invalid/exfil); } :root { --brand-y: "*/b"; }',
+      `:root { --brand-font: "Inter'; }`,
+      `:root { --brand-font: 'Inter"; }`,
+      ":root { --brand-radius: 8px; /* comment */ }",
     ];
     for (const css of cases) {
       const raw = structuredClone(acme.raw);
@@ -603,12 +607,26 @@ describe("brand-neutral docs hub", () => {
     fileRaw.brand.themeCss = "look--brand-theme.css";
     const outFile = tempDir("docs-hub-theme-file-out-");
     buildDocsHub(fileRaw, inputDir, outFile);
-    expect(readFileSync(path.join(outFile, "assets/brand.css"), "utf8")).toContain("--brand-radius: 10px;");
+    const brandCss = readFileSync(path.join(outFile, "assets/brand.css"), "utf8");
+    expect(brandCss).toContain("--brand-radius: 10px;");
+    expect(brandCss).toContain("/* Profile theme overrides. */\n:root {\n  --brand-radius: 10px;\n}");
+    const untidyRaw = structuredClone(acme.raw);
+    untidyRaw.brand.themeCss = '  :root{--brand-radius:6px;--brand-font:"Inter",system-ui}  ';
+    const outUntidy = tempDir("docs-hub-theme-untidy-");
+    buildDocsHub(untidyRaw, fixtures, outUntidy);
+    const canonicalCss = readFileSync(path.join(outUntidy, "assets/brand.css"), "utf8");
+    expect(canonicalCss).toContain("/* Profile theme overrides. */\n:root {\n  --brand-radius: 6px;\n  --brand-font: \"Inter\",system-ui;\n}");
   });
 
   test("blocks duplicate keys, private visibility markers, gates and internal paths in public-builder", () => {
     expect(() => assertPublicSafe("visibility: private # comment", "t")).toThrow(/visibility/iu);
     expect(() => assertPublicSafe({ visibility: " private " }, "t")).toThrow(/visibility|public/iu);
+    expect(() => assertPublicSafe({ visibility: " public " }, "t")).toThrow(/visibility|public/iu);
+    expect(() => assertPublicSafe({ "x-visibility": " public " }, "t")).toThrow(/visibility|public/iu);
+    expect(() => assertPublicSafe("visibility: \" public \"", "t")).toThrow(/visibility|public/iu);
+    expect(() => assertPublicSafe("Run cargo test -p artifacts-actions", "t")).toThrow(/verification command/iu);
+    expect(() => assertPublicSafe("Run vitest --watch", "t")).toThrow(/verification command/iu);
+    expect(() => assertPublicSafe("Run make verify", "t")).toThrow(/verification command/iu);
     expect(() => assertPublicSafe({ "x-visibility": "private" }, "t")).toThrow(/visibility/iu);
     expect(() => assertPublicSafe({ "x-internal": true }, "t")).toThrow(/internal/iu);
     expect(() => assertPublicSafe({ witness: ["source"] }, "t")).toThrow(/witness/iu);
@@ -663,6 +681,37 @@ describe("brand-neutral docs hub", () => {
       expect(() => buildDocsHub(raw, inputDir, out)).toThrow(/visibility|public/iu);
       expect(existsSync(out)).toBe(false);
     }
+
+    writeFileSync(
+      path.join(inputDir, "padded-public.features.json"),
+      JSON.stringify({ schema: "x", features: [{ id: "X-P", title: "P", status: "Active", modes: ["All"], visibility: " public " }] }),
+    );
+    const paddedProfile = structuredClone(baseProfile);
+    paddedProfile.products[0].featureMatrix = { file: "padded-public.features.json" };
+    const outPadded = path.join(tempDir("docs-hub-refuse-"), "out");
+    expect(() => buildDocsHub(paddedProfile, inputDir, outPadded)).toThrow(/visibility|public/iu);
+    expect(existsSync(outPadded)).toBe(false);
+
+    writeFileSync(
+      path.join(inputDir, "notes-command.features.json"),
+      JSON.stringify({
+        schema: "x",
+        features: [
+          {
+            id: "X-N",
+            title: "Note command",
+            status: "Active",
+            modes: ["All"],
+            notes: "Verify with cargo test -p artifacts-actions before release.",
+          },
+        ],
+      }),
+    );
+    const notesProfile = structuredClone(baseProfile);
+    notesProfile.products[0].featureMatrix = { file: "notes-command.features.json" };
+    const outNotes = path.join(tempDir("docs-hub-refuse-"), "out");
+    expect(() => buildDocsHub(notesProfile, inputDir, outNotes)).toThrow(/verification command/iu);
+    expect(existsSync(outNotes)).toBe(false);
 
     writeFileSync(
       path.join(inputDir, "gate.features.json"),
@@ -903,5 +952,185 @@ describe("brand-neutral docs hub", () => {
     for (const phrase of ["Code lifecycle", "Verification/proof", "Release availability", "Runtime/modes"]) {
       expect(matrix).toContain(phrase);
     }
+  });
+
+  test("rejects duplicate keys in both profile-loading entry points", () => {
+    const inputDir = tempDir("docs-hub-dup-profile-");
+    cpSync(fixtures, inputDir, { recursive: true });
+    const profilePath = path.join(inputDir, "duplicate.profile.json");
+    writeFileSync(
+      profilePath,
+      '{"schema":"rebel.docs-profile/v1","schema":"rebel.docs-profile/v1","audience":"public-builder","brand":{},"products":[]}',
+    );
+    const out = path.join(tempDir("docs-hub-refuse-"), "out");
+    expect(() => buildDocsHub(profilePath, inputDir, out)).toThrow(/duplicate key/iu);
+    expect(existsSync(out)).toBe(false);
+    const cli = Bun.spawnSync(
+      [process.execPath, path.join(import.meta.dir, "docs-hub.ts"), profilePath, inputDir, out],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expect(cli.exitCode).not.toBe(0);
+    expect(`${cli.stdout.toString()}${cli.stderr.toString()}`).toMatch(/duplicate key/iu);
+  });
+
+  test("sanitises auth comments and treats joint security requirements as AND", () => {
+    const inputDir = tempDir("docs-hub-auth-");
+    const apiKeyName = "apiKey\r\n# injected";
+    const document = {
+      openapi: "3.1.0",
+      info: { title: "Auth API", version: "1.0.0" },
+      paths: {
+        "/joint": {
+          get: {
+            operationId: "joint",
+            security: [{ [apiKeyName]: [], bearer: [] }],
+            responses: { "200": { description: "ok" } },
+          },
+        },
+        "/alternative": {
+          get: {
+            operationId: "alternative",
+            security: [{ bearer: [] }, { [apiKeyName]: [] }],
+            responses: { "200": { description: "ok" } },
+          },
+        },
+      },
+      components: {
+        securitySchemes: {
+          bearer: { type: "http", scheme: "bearer", bearerFormat: "JWT\n# injected" },
+          [apiKeyName]: { type: "apiKey", in: "header", name: "X-Key\nX-Evil" },
+        },
+      },
+    };
+    writeFileSync(path.join(inputDir, "auth.openapi.json"), JSON.stringify(document));
+    const raw = {
+      schema: "rebel.docs-profile/v1",
+      audience: "public-builder",
+      brand: {
+        id: "auth",
+        name: "Auth",
+        domain: "docs.auth.invalid",
+        docsUrl: "https://docs.auth.invalid",
+        accentHex: "#123456",
+      },
+      products: [
+        {
+          id: "svc",
+          name: "Svc",
+          kind: "service",
+          tag: "v1",
+          visibility: "public",
+          summary: "Auth fixture.",
+          specs: [{ id: "http", label: "HTTP", file: "auth.openapi.json", runtimePath: "https://api.auth.invalid" }],
+        },
+      ],
+    };
+    const out = tempDir("docs-hub-auth-out-");
+    buildDocsHub(raw, inputDir, out);
+    const html = readFileSync(path.join(out, "products/svc/index.html"), "utf8")
+      .replaceAll("&#39;", "'")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&amp;", "&");
+    const curlFor = (pathKey: string) => {
+      const opAt = html.indexOf(`id="op/svc:http:1:GET:${pathKey}"`);
+      expect(opAt).toBeGreaterThan(-1);
+      const codeAt = html.indexOf('id="curl-', opAt);
+      expect(codeAt).toBeGreaterThan(-1);
+      return html.slice(codeAt, html.indexOf("</code>", codeAt));
+    };
+    const jointCurl = curlFor("/joint");
+    expect(jointCurl).toContain("Authorization: Bearer <TOKEN>");
+    expect(jointCurl).toContain("jointly required with bearer");
+    expect(jointCurl).not.toContain("alternative auth:");
+    expect(jointCurl).toContain("apiKey # injected (apiKey header X-Key X-Evil)");
+    expect(jointCurl.split("\n").some((line) => line.trimStart().startsWith("# injected"))).toBe(false);
+    expect(jointCurl).not.toMatch(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0085\u2028\u2029]/u);
+    const alternativeCurl = curlFor("/alternative");
+    expect(alternativeCurl).toContain("Authorization: Bearer <TOKEN>");
+    expect(alternativeCurl).toContain("alternative auth: apiKey # injected");
+    expect(alternativeCurl).not.toContain("jointly required");
+  });
+
+  test("accepts root pointers and keeps composed allOf examples bounded and typed", () => {
+    const document: Record<string, any> = {
+      openapi: "3.1.0",
+      info: { title: "Root", version: "1.0.0" },
+      paths: {
+        "/x": {
+          get: {
+            responses: {
+              "200": {
+                description: "ok",
+                content: { "application/json": { schema: { $ref: "#" } } },
+              },
+            },
+          },
+        },
+      },
+      components: {
+        securitySchemes: { rootAlias: { $ref: "#" } },
+        schemas: {
+          WideBase: {
+            type: "object",
+            properties: Object.fromEntries(Array.from({ length: 20 }, (_value, index) => [`p${index}`, { type: "string" }])),
+          },
+          WideComposed: {
+            allOf: [{ $ref: "#/components/schemas/WideBase" }],
+            required: ["neededSibling"],
+            properties: { neededSibling: { type: "string" }, otherSibling: { type: "number" } },
+          },
+          NumericAllOf: { allOf: [{ type: "number", minimum: 5 }] },
+          IntAllOf: { allOf: [{ type: "integer", minimum: 2 }] },
+          RootRefSchema: { $ref: "#" },
+        },
+      },
+    };
+    expect(() =>
+      extractOperations("p", "s", "T", undefined, undefined, undefined, {
+        id: "s",
+        label: "T",
+        document,
+        rawText: "",
+        sourceFile: "t.json",
+      }),
+    ).not.toThrow();
+    expect(extractSecuritySchemes(document)).toHaveLength(1);
+    expect(buildSchemaNode(document, { $ref: "#" })).toBeTruthy();
+    expect(() => schemaExample(document, { $ref: "#" })).not.toThrow();
+    expect(() => schemaExample(document, { $ref: "#/components/schemas/RootRefSchema" })).not.toThrow();
+    const composed = schemaExample(document, { $ref: "#/components/schemas/WideComposed" }) as Record<string, unknown>;
+    expect(Object.keys(composed).length).toBe(16);
+    expect(Object.keys(composed)).toContain("neededSibling");
+    const numeric = schemaExample(document, { $ref: "#/components/schemas/NumericAllOf" });
+    expect(typeof numeric).toBe("number");
+    expect(numeric).toBe(5);
+    expect(numeric).not.toEqual({});
+    const intAll = schemaExample(document, { $ref: "#/components/schemas/IntAllOf" });
+    expect(typeof intAll).toBe("number");
+    expect(Number.isInteger(intAll)).toBe(true);
+  });
+
+  test("keeps llms.txt free of injected links and newlines from profile text", () => {
+    const raw = structuredClone(acme.raw);
+    raw.brand.tagline = "Docs [evil](https://evil.invalid/tag)\nSecond line";
+    const identity = raw.products.find((product: any) => product.id === "identity");
+    identity.name = "Identity [evil](https://evil.invalid/name)";
+    identity.summary = "Summary [click](https://evil.invalid/exfil)\n# Injected heading";
+    const out = tempDir("docs-hub-llms-safe-");
+    buildDocsHub(raw, fixtures, out);
+    const llms = readFileSync(path.join(out, "llms.txt"), "utf8");
+    const links = [...llms.matchAll(/\[[^\]]*\]\(([^)]+)\)/gu)].map((match) => match[1]!);
+    expect(links.length).toBeGreaterThan(5);
+    for (const link of links) {
+      expect(link).not.toMatch(/^[a-z][a-z0-9+.-]*:/iu);
+      expect(link).not.toMatch(/^\/\//u);
+      expect({ link, exists: existsSync(path.join(out, link)) }).toEqual({ link, exists: true });
+    }
+    expect(llms).not.toContain("](https://evil.invalid");
+    expect(llms).not.toContain("[evil]");
+    expect(llms).not.toContain("[click]");
+    expect(llms.split("\n").some((line) => line.startsWith("# Injected heading"))).toBe(false);
   });
 });
