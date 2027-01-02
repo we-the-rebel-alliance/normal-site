@@ -644,7 +644,6 @@ const SCHEMA_OBJECT_KEYWORDS = new Set([
   "$anchor",
   "$dynamicRef",
   "$dynamicAnchor",
-  "$vocabulary",
   "$comment",
   "$defs",
   "definitions",
@@ -701,7 +700,6 @@ const SCHEMA_OBJECT_KEYWORDS = new Set([
   "nullable",
   "discriminator",
   "externalDocs",
-  "xml",
   "x-internal",
 ]);
 
@@ -780,7 +778,8 @@ function isGenuineSchemaObject(
     if (has("required")) {
       if (
         !Array.isArray(value.required) ||
-        !value.required.every((item) => typeof item === "string")
+        !value.required.every((item) => typeof item === "string") ||
+        new Set(value.required).size !== value.required.length
       ) {
         return false;
       }
@@ -788,7 +787,7 @@ function isGenuineSchemaObject(
     if (has("dependentRequired")) {
       if (!isRecord(value.dependentRequired)) return false;
       for (const entry of Object.values(value.dependentRequired)) {
-        if (!Array.isArray(entry) || !entry.every((item) => typeof item === "string")) return false;
+        if (!Array.isArray(entry) || !entry.every((item) => typeof item === "string") || new Set(entry).size !== entry.length) return false;
       }
     }
     for (const key of [
@@ -836,7 +835,7 @@ function isGenuineSchemaObject(
     }
     if (has("prefixItems")) {
       const prefixItems = value.prefixItems;
-      if (!Array.isArray(prefixItems)) return false;
+      if (!Array.isArray(prefixItems) || prefixItems.length === 0) return false;
       for (const child of prefixItems) {
         if (!(typeof child === "boolean" || isGenuineSchemaObject(child, seen))) return false;
       }
@@ -852,6 +851,7 @@ function isGenuineSchemaObject(
     if (has("discriminator")) {
       const discriminator = value.discriminator;
       if (!isRecord(discriminator) || typeof discriminator.propertyName !== "string") return false;
+      if (Object.keys(discriminator).some((k) => k !== "propertyName" && k !== "mapping")) return false;
       if (discriminator.mapping !== undefined) {
         if (!isRecord(discriminator.mapping)) return false;
         if (!Object.values(discriminator.mapping).every((item) => typeof item === "string")) return false;
@@ -861,13 +861,13 @@ function isGenuineSchemaObject(
       const externalDocs = value.externalDocs;
       if (
         !isRecord(externalDocs) ||
+        Object.keys(externalDocs).some((k) => k !== "url" && k !== "description") ||
         typeof externalDocs.url !== "string" ||
         (externalDocs.description !== undefined && typeof externalDocs.description !== "string")
       ) {
         return false;
       }
     }
-    if (has("xml") && !isRecord(value.xml)) return false;
     if (has("x-internal") && !(typeof value["x-internal"] === "boolean" || typeof value["x-internal"] === "string")) {
       return false;
     }

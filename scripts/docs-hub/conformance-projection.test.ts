@@ -130,6 +130,20 @@ function summaryOf(report: { readonly checks: Array<Record<string, unknown>> }):
 }
 
 describe("conformance projection counts and resolution", () => {
+  test("pairs unnamed mirrors once, preserving different fixes, paths and repeated findings", () => {
+    const gap = { path: "widget", message: "Not exercised", fix: "Run again" };
+    const warning = { level: "warning", ...gap };
+    const raw = {
+      ok: true,
+      unproven: [gap],
+      findings: [warning, warning, { ...warning, path: "other" }, { ...warning, fix: "Check inputs" }],
+    };
+    expect(parseConformanceReport(raw, "raw.json").unprovenCount).toBe(4);
+    for (const projection of [true, false]) {
+      const { report } = materialize({ conformance: raw, projection });
+      expect(parseConformanceReport(report, "staged.json").unprovenCount).toBe(4);
+    }
+  });
   test("does not project an ok report with skipped checks as a passing summary", () => {
     const raw = { ok: true, checks: [{ name: "A", status: "skipped" }] };
     const { report } = materialize({ conformance: raw, projection: true });

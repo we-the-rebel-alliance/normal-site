@@ -931,13 +931,12 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
       readonly name: string;
       readonly note: string;
       readonly explicitId?: string;
+      readonly fix?: string;
       readonly path?: string;
       readonly message: string;
     }
     const mirrorKey = (entry: MirrorEntry): string =>
-      entry.explicitId !== undefined
-        ? JSON.stringify([entry.explicitId, entry.path ?? "", entry.message])
-        : `note:${entry.note}`;
+      JSON.stringify([entry.explicitId ?? null, entry.path ?? "", entry.message, entry.explicitId ? null : entry.fix ?? ""]);
     let unprovenEntries: MirrorEntry[] = [];
     if (value.unproven !== undefined) {
       if (typeof value.unproven === "number") {
@@ -965,6 +964,7 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
             note,
             message,
             ...(explicitId ? { explicitId } : {}),
+            ...(fix ? { fix } : {}),
             ...(entryPath ? { path: entryPath } : {}),
           };
         });
@@ -996,6 +996,7 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
             note,
             message,
             ...(explicitId ? { explicitId } : {}),
+            ...(fix ? { fix } : {}),
             ...(findingPath ? { path: findingPath } : {}),
           });
         }

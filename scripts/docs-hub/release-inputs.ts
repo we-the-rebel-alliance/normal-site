@@ -371,9 +371,9 @@ function conformanceMirrorKey(entry: {
   readonly id?: string;
   readonly path?: string;
   readonly message: string;
-}): string | undefined {
-  if (entry.id === undefined) return undefined;
-  return JSON.stringify([entry.id, entry.path ?? "", entry.message]);
+  readonly fix?: string;
+}): string {
+  return JSON.stringify([entry.id ?? null, entry.path ?? "", entry.message, entry.id ? null : entry.fix ?? ""]);
 }
 
 function mirroredWarningIndexes(
@@ -384,7 +384,6 @@ function mirroredWarningIndexes(
   const usedUnproven = new Set<number>();
   for (const warning of warnings) {
     const key = conformanceMirrorKey(warning);
-    if (key === undefined) continue;
     const matchIndex = unprovenEntries.findIndex(
       (entry, index) => !usedUnproven.has(index) && conformanceMirrorKey(entry) === key,
     );
