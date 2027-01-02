@@ -1080,7 +1080,15 @@ function prepareReleaseInputs(rootDir: string, manifest: ReleaseInputsManifest):
     products,
   };
   const profile = validateProfile(rawProfile);
-  if (audience === "public-builder") assertPublicSafe(profile, "profile");
+  if (audience === "public-builder") {
+    assertPublicSafe(profile, "profile");
+  } else {
+    for (const product of profile.products) {
+      if (product.visibility === "public") {
+        assertPublicSafe(product, `profile product ${product.id}`);
+      }
+    }
+  }
   return { manifest, profile, files, sources: stagedSources };
 }
 

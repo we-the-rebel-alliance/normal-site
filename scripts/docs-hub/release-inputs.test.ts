@@ -1572,6 +1572,66 @@ describe("offline release input adapter", () => {
     );
   });
 
+  test("validates public product metadata in mixed private-engineering profiles while preserving private products and evidence", () => {
+    const workspace = buildServiceWorkspace();
+    const base = structuredClone(workspace.manifest) as any;
+    base.audience = "private-engineering";
+    const privateService = addOtherService(workspace.dir, "other", "private");
+    const privateEvidence = `${JSON.stringify({ schema: "rebel.evidence/v1", records: [] })}\n`;
+    const privateProbe = `${JSON.stringify({ schema: "rebel.runtime-probe/v1", capabilities: [] })}\n`;
+    writeSource(workspace.dir, "other.evidence.json", privateEvidence);
+    writeSource(workspace.dir, "other.runtime.json", privateProbe);
+    privateService.summary = "Internal crates/other/src/lib.rs summary.";
+    privateService.evidence = { file: "other.evidence.json", sha256: sha256(privateEvidence) };
+    privateService.runtimeProbe = { file: "other.runtime.json", sha256: sha256(privateProbe) };
+    base.inputs.push(privateService);
+
+    const validStage = path.join(tempDir("release-inputs-mixed-metadata-valid-"), "input");
+    const valid = materializeReleaseInputs(writeManifest(workspace.dir, base), validStage);
+    expect(valid.profile.products[0]).toMatchObject({ id: "notes", visibility: "public" });
+    expect(valid.profile.products[1]).toMatchObject({
+      id: "other",
+      visibility: "private",
+      summary: "Internal crates/other/src/lib.rs summary.",
+      evidence: { file: "other/evidence.json" },
+      runtimeProbe: { file: "other/runtime-probe.json" },
+    });
+    expect(valid.files).toContain("other/evidence.json");
+    expect(valid.files).toContain("other/runtime-probe.json");
+
+    const mutations: Array<[string, (input: any) => void]> = [
+      ["public summary", (input) => { input.summary = "Leaks crates/notes/src/lib.rs"; }],
+      ["public name", (input) => { input.name = "Notes /home/person/file"; }],
+      ["public tag", (input) => { input.tag = "crates/notes/src/lib.rs"; input.release.tag = input.tag; }],
+      ["public cookbook title", (input) => { input.cookbooks[0].title = "Run cargo test -p notes"; }],
+      ["public cookbook summary", (input) => { input.cookbooks[0].summary = "Read /home/person/file."; }],
+      ["public listener policy", (input) => { input.listenerPolicy = "Internal crates/notes/src/lib.rs"; }],
+      ["public spec label", (input) => { input.specs[0].label = "Notes crates/notes/src/lib.rs"; }],
+    ];
+    for (const [, mutate] of mutations) {
+      const candidate = structuredClone(base);
+      mutate(candidate.inputs[0]);
+      expectFailure(/internal source path|local filesystem path|internal verification command/iu, () =>
+        materializeReleaseInputs(
+          writeManifest(workspace.dir, candidate),
+          path.join(tempDir("release-inputs-mixed-metadata-bad-"), "input"),
+        ),
+      );
+    }
+
+    const plugin = buildPluginWorkspace();
+    const pluginManifest = structuredClone(plugin.manifest) as any;
+    pluginManifest.audience = "private-engineering";
+    pluginManifest.inputs[0].visibility = "public";
+    pluginManifest.inputs[0].summary = "Internal crates/widget/src/lib.rs summary.";
+    expectFailure(/internal source path/iu, () =>
+      materializeReleaseInputs(
+        writeManifest(plugin.dir, pluginManifest),
+        path.join(tempDir("release-inputs-mixed-plugin-metadata-"), "input"),
+      ),
+    );
+  });
+
   test("accepts raw private markers only for private visibility and keeps public inputs and public-builder strict", () => {
     const passingWorkspace = buildPluginWorkspace({
       packageOverrides: {
