@@ -581,7 +581,7 @@ export function deriveFeatureAxisFields(
         classifyProofRecord(record, `${context}.proof[${index}]`),
       );
   const runtime = publicView
-    ? unknownRuntime("Observed runtime availability is available only to private-engineering builds.")
+    ? unknownRuntime("Observed runtime availability is not published in this build.")
     : runtimeFromFeatureField(entry.runtime ?? entry.runtimeCapability ?? entry.runtime_capability);
   return {
     lifecycle,
@@ -675,27 +675,36 @@ function verifyBloodproofEntry(
     return unverifiedBloodproof(`The bloodproof summary is not trusted: ${validation.reason}`, wrapperFeatureIds);
   }
   const summary = validation.summary;
-  if (summary.acceptance_verdict === "rejected") {
-    return {
-      view: {
-        source: "Bloodproof record",
-        status: "rejected",
-        detail: "The bloodproof summary reports a rejected verdict.",
-      },
-      featureIds: wrapperFeatureIds,
-    };
-  }
-  if (summary.acceptance_verdict !== "accepted") {
-    return unverifiedBloodproof("The bloodproof summary reports an unverified verdict.", wrapperFeatureIds);
-  }
-  const match = matchBloodproofTrust(summary, {
+  const bindingContext = {
     productId: options.productId,
     edition: options.edition,
     evidenceFile: options.evidenceFile,
     evidenceSha256: options.evidenceSha256,
     ...(wrapperFeatureIds.length > 0 ? { featureIds: wrapperFeatureIds } : {}),
     trust: options.trust,
-  });
+  };
+  if (summary.acceptance_verdict === "rejected") {
+    const rejectedMatch = matchBloodproofTrust(summary, bindingContext);
+    const rejectedFeatureIds = rejectedMatch.ok
+      ? rejectedMatch.featureIds ?? wrapperFeatureIds
+      : wrapperFeatureIds;
+    return {
+      view: {
+        source: "Bloodproof record",
+        status: "rejected",
+        detail: "The bloodproof summary reports a rejected verdict.",
+      },
+      featureIds: rejectedFeatureIds,
+    };
+  }
+  if (summary.acceptance_verdict !== "accepted") {
+    const unverifiedMatch = matchBloodproofTrust(summary, bindingContext);
+    const unverifiedFeatureIds = unverifiedMatch.ok
+      ? unverifiedMatch.featureIds ?? wrapperFeatureIds
+      : wrapperFeatureIds;
+    return unverifiedBloodproof("The bloodproof summary reports an unverified verdict.", unverifiedFeatureIds);
+  }
+  const match = matchBloodproofTrust(summary, bindingContext);
   if (!match.ok) {
     return unverifiedBloodproof(
       match.reason ?? "The bloodproof evidence is not bound by the operator trust input.",
@@ -758,15 +767,19 @@ export function parseEvidenceReport(
         view: {
           source: "Proof evidence",
           status: "unverified",
-          detail: "Proof details are available only to private-engineering builds.",
+          detail: "Proof details are not published in this build.",
         },
       };
     }
     if (looksLikeBloodproof(entry)) {
       const verified = verifyBloodproofEntry(entry, context, featureIds, effectiveOptions);
+      const positive = verified.view.status === "verified";
+      // Rejected and unverified records keep producer scope coverage so a
+      // rejection can veto an attested acceptance. Verified records never
+      // gain unbound scope: only explicit trust feature bindings apply.
       return {
         featureIds: verified.featureIds,
-        appliesToAll: false,
+        appliesToAll: positive ? false : appliesToAll,
         view: verified.view,
       };
     }
@@ -908,7 +921,11 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
       reportOk = value.ok;
       if (value.ok === false) hasFailure = true;
     }
-    let unprovenEntries: Array<{ readonly name: string; readonly note: string }> = [];
+    let unprovenEntries: Array<{
+      readonly name: string;
+      readonly note: string;
+      readonly explicitId?: string;
+    }> = [];
     if (value.unproven !== undefined) {
       if (typeof value.unproven === "number") {
         need(
@@ -923,18 +940,24 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
           need(isRecord(entry), `${context}: unproven entry must be an object`);
           const reason = optionalString(entry.reason ?? entry.message, `${context}.reason`);
           need(reason !== undefined, `${context}: unproven entry needs a reason or message`);
-          const id = optionalString(entry.id, `${context}.id`) ?? "Unproven check";
+          const explicitId = optionalString(entry.id, `${context}.id`);
+          const name = explicitId ?? "Unproven check";
           const entryPath = optionalString(entry.path, `${context}.path`);
           const fix = optionalString(entry.fix, `${context}.fix`);
           const note = [entryPath ? `${entryPath}: ${reason}` : reason, fix ? `Fix: ${fix}` : ""]
             .filter(Boolean)
             .join(" ");
-          return { name: id, note };
+          return { name, note, ...(explicitId ? { explicitId } : {}) };
         });
       } else {
         throw new Error(`${file}: unproven must be a non-negative integer or an array`);
       }
     }
+    const warningRefs: Array<{
+      readonly explicitId?: string;
+      readonly note: string;
+      matched: boolean;
+    }> = [];
     if (value.findings !== undefined) {
       need(Array.isArray(value.findings), `${file}: findings must be an array`);
       for (const [index, finding] of value.findings.entries()) {
@@ -943,13 +966,21 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
         const message = optionalString(finding.message, `${context}.message`) ?? "Conformance finding";
         const level = optionalString(finding.level, `${context}.level`)?.toLowerCase() ?? "";
         need(level === "warning" || level === "error", `${context}: level must be warning or error`);
-        const id = optionalString(finding.id, `${context}.id`) ?? "Conformance warning";
+        const explicitId = optionalString(finding.id, `${context}.id`);
+        const id = explicitId ?? "Conformance warning";
+        const findingPath = optionalString(finding.path, `${context}.path`);
         const fix = optionalString(finding.fix, `${context}.fix`);
-        addCheck(
-          id,
-          level === "error" ? "failed" : "unproven",
-          fix ? `${message} Fix: ${fix}` : message,
-        );
+        const note = [findingPath ? `${findingPath}: ${message}` : message, fix ? `Fix: ${fix}` : ""]
+          .filter(Boolean)
+          .join(" ");
+        addCheck(id, level === "error" ? "failed" : "unproven", note);
+        if (level === "warning") {
+          warningRefs.push({
+            ...(explicitId ? { explicitId } : {}),
+            note,
+            matched: false,
+          });
+        }
       }
     }
     let entries: unknown[] | undefined;
@@ -975,9 +1006,18 @@ export function parseConformanceReport(value: unknown, file: string): Conformanc
       }
     }
     for (const entry of unprovenEntries) {
-      if (!checks.some((check) => check.name === entry.name && UNPROVEN_STATUS.test(check.status))) {
-        addCheck(entry.name, "unproven", entry.note);
+      const identity = entry.explicitId !== undefined ? `id:${entry.explicitId}` : `note:${entry.note}`;
+      const mirrored = warningRefs.find((warning) => {
+        if (warning.matched) return false;
+        const warningIdentity =
+          warning.explicitId !== undefined ? `id:${warning.explicitId}` : `note:${warning.note}`;
+        return warningIdentity === identity;
+      });
+      if (mirrored) {
+        mirrored.matched = true;
+        continue;
       }
+      addCheck(entry.name, "unproven", entry.note);
     }
     if (declaredUnproven > 0 && !checks.some((check) => /^(?:release )?verification summary$/iu.test(check.name))) {
       const visibleUnproven = checks.filter((check) => UNPROVEN_STATUS.test(check.status)).length;
@@ -1019,16 +1059,27 @@ function renderBadge(label: string, className: string): string {
   return `<span class="badge ${escapeHtml(className)}">${escapeHtml(label)}</span>`;
 }
 
-function renderProofRecords(records: readonly ProofRecordView[]): string {
+function renderProofRecords(records: readonly ProofRecordView[], overallState?: ProofView["state"]): string {
   if (records.length === 0) return "";
   const items = records
-    .map(
-      (record) =>
-        `<li><strong>${escapeHtml(record.source)}</strong> ${renderBadge(
-          record.status === "verified" ? "Verified" : record.status === "rejected" ? "Rejected" : "Not verified",
-          `proof-${record.status === "not-proof" ? "unverified" : record.status}`,
-        )} ${escapeHtml(record.detail)}</li>`,
-    )
+    .map((record) => {
+      const vetoed = overallState === "rejected" && record.status === "verified";
+      const status = vetoed
+        ? "not-verified"
+        : record.status === "verified"
+          ? "verified"
+          : record.status === "rejected"
+            ? "rejected"
+            : "not-verified";
+      const label = vetoed
+        ? "Not verified"
+        : record.status === "verified"
+          ? "Verified"
+          : record.status === "rejected"
+            ? "Rejected"
+            : "Not verified";
+      return `<li><strong>${escapeHtml(record.source)}</strong> ${renderBadge(label, `proof-${status}`)} ${escapeHtml(record.detail)}</li>`;
+    })
     .join("");
   return `<details class="proof-records"><summary>${plural(records.length, "proof record")}</summary><ul>${items}</ul></details>`;
 }
@@ -1105,7 +1156,7 @@ export function renderFeatureAxisCells(feature: FeatureAxisRow, showGate: boolea
   }`;
 
   const proof = feature.proof ?? proofViewFromRecords([]);
-  const proofHtml = `${renderBadge(proof.label, proof.verified ? "proof-verified" : `proof-${proof.state}`)}${renderProofRecords(proof.records)}${renderImplementationEvidence(feature, showGate)}`;
+  const proofHtml = `${renderBadge(proof.label, proof.verified ? "proof-verified" : `proof-${proof.state}`)}${renderProofRecords(proof.records, proof.state)}${renderImplementationEvidence(feature, showGate)}`;
 
   const runtime = feature.runtime ?? unknownRuntime("No grounded capability probe for this feature.");
   const runtimeDetail = runtime.probe

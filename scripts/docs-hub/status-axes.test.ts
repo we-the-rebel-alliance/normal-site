@@ -295,6 +295,38 @@ describe("four-axis honesty and five-face map", () => {
     expect(mirrored.unprovenCount).toBe(1);
     expect(mirrored.checks.filter((check) => check.name === "T1.replay-safe")).toHaveLength(1);
 
+    const unnamed = parseConformanceReport(
+      {
+        ok: true,
+        unproven: [{ reason: "First unnamed gap." }, { reason: "Second unnamed gap." }],
+        findings: [],
+        checks: [],
+      },
+      "unnamed.json",
+    );
+    expect(unnamed.unprovenCount).toBe(2);
+    const unnamedChecks = unnamed.checks.filter(
+      (check) => check.status === "unproven" && check.name !== "Release verification summary",
+    );
+    expect(unnamedChecks).toHaveLength(2);
+    expect(unnamedChecks.map((check) => check.note)).toEqual(["First unnamed gap.", "Second unnamed gap."]);
+
+    const pairedUnnamed = parseConformanceReport(
+      {
+        ok: true,
+        unproven: [{ reason: "Mirrored unnamed gap." }, { reason: "Another unnamed gap." }],
+        findings: [{ level: "warning", message: "Mirrored unnamed gap." }],
+        checks: [],
+      },
+      "paired-unnamed.json",
+    );
+    expect(pairedUnnamed.unprovenCount).toBe(2);
+    const pairedChecks = pairedUnnamed.checks.filter(
+      (check) => check.status === "unproven" && check.name !== "Release verification summary",
+    );
+    expect(pairedChecks).toHaveLength(2);
+    expect(pairedChecks.some((check) => check.note === "Another unnamed gap.")).toBe(true);
+
     expect(() =>
       parseConformanceReport({ ok: true, unproven: [{ id: "U1" }], checks: [] }, "bad-array.json"),
     ).toThrow(/reason or message/iu);
@@ -552,6 +584,7 @@ describe("four-axis honesty and five-face map", () => {
     expect(combined.toLowerCase()).not.toContain("bloodproof");
     expect(combined.toLowerCase()).not.toContain("evals");
     expect(combined).not.toContain("OpenCode");
+    expect(combined).not.toContain("private-engineering");
     const row = rowFor(site.get("matrix")!, "feature/identity/IDN-F-001");
     expect(row).toContain('data-proof="none"');
     expect(row).toContain('data-runtime="unknown"');
@@ -593,6 +626,114 @@ describe("four-axis honesty and five-face map", () => {
     const wrongRow = rowFor(wrong.get("matrix")!, "feature/identity/IDN-F-001");
     expect(wrongRow).not.toContain("proof-verified");
     expect(wrong.get("identity")!).toContain("No operator trust feature binding explicitly matches");
+  });
+
+  test("scope all rejection vetoes an exactly attested acceptance", () => {
+    const input = inputCopy();
+    const accepted = JSON.parse(
+      readFileSync(path.join(fixtures, "identity.evidence.json"), "utf8"),
+    ).records[0].summary;
+    const rejected = structuredClone(accepted);
+    rejected.acceptance_verdict = "rejected";
+    rejected.as_of_seq = 8;
+    rejected.commit_sha = "e".repeat(40);
+    rejected.tree_oid = "f".repeat(40);
+    const evidencePath = path.join(input, "identity.evidence.json");
+    writeFileSync(
+      evidencePath,
+      `${JSON.stringify(
+        {
+          schema: "rebel.evidence/v1",
+          records: [
+            { feature: "IDN-F-001", summary: accepted },
+            { scope: "all", summary: rejected },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const trust = JSON.parse(readFileSync(trustFixture, "utf8"));
+    trust.attestations[0].sha256 = sha256Hex(readFileSync(evidencePath));
+    const trustPath = path.join(tempDir("docs-hub-trust-"), "veto.json");
+    writeFileSync(trustPath, JSON.stringify(trust));
+    const site = build(privateProfile(), input, trustPath);
+    const matrix = site.get("matrix")!;
+    const row = rowFor(matrix, "feature/identity/IDN-F-001");
+    expect(row).not.toContain("proof-verified");
+    expect(row).toContain('data-proof="rejected"');
+    expect(row).toContain("Rejected");
+    const other = rowFor(matrix, "feature/identity/IDN-F-002");
+    expect(other).toContain('data-proof="rejected"');
+  });
+
+  test("exactly bound standalone rejection renders Rejected and unbound rejection renders none", () => {
+    const input = inputCopy();
+    const accepted = JSON.parse(
+      readFileSync(path.join(fixtures, "identity.evidence.json"), "utf8"),
+    ).records[0].summary;
+    const rejected = structuredClone(accepted);
+    rejected.acceptance_verdict = "rejected";
+    const evidencePath = path.join(input, "identity.evidence.json");
+    writeFileSync(evidencePath, `${JSON.stringify(rejected, null, 2)}\n`);
+
+    const trust = JSON.parse(readFileSync(trustFixture, "utf8"));
+    trust.attestations[0].sha256 = sha256Hex(readFileSync(evidencePath));
+    const trustPath = path.join(tempDir("docs-hub-trust-"), "standalone-reject.json");
+    writeFileSync(trustPath, JSON.stringify(trust));
+    const bound = build(privateProfile(), input, trustPath);
+    const boundRow = rowFor(bound.get("matrix")!, "feature/identity/IDN-F-001");
+    expect(boundRow).toContain('data-proof="rejected"');
+    expect(boundRow).toContain("Rejected");
+    expect(boundRow).not.toContain("proof-verified");
+    const other = rowFor(bound.get("matrix")!, "feature/identity/IDN-F-002");
+    expect(other).toContain('data-proof="none"');
+
+    const unboundTrust = structuredClone(trust);
+    unboundTrust.attestations[0].features[0].commit_sha = "9".repeat(40);
+    const unboundPath = path.join(tempDir("docs-hub-trust-"), "standalone-reject-unbound.json");
+    writeFileSync(unboundPath, JSON.stringify(unboundTrust));
+    const unbound = build(privateProfile(), input, unboundPath);
+    const unboundRow = rowFor(unbound.get("matrix")!, "feature/identity/IDN-F-001");
+    expect(unboundRow).toContain('data-proof="none"');
+    expect(unboundRow).not.toContain('data-proof="rejected"');
+  });
+
+  test("scope all accepted evidence only applies to explicitly trust-bound features", () => {
+    const input = inputCopy();
+    const accepted = JSON.parse(
+      readFileSync(path.join(fixtures, "identity.evidence.json"), "utf8"),
+    ).records[0].summary;
+    const evidencePath = path.join(input, "identity.evidence.json");
+    writeFileSync(
+      evidencePath,
+      `${JSON.stringify({ scope: "all", summary: accepted }, null, 2)}\n`,
+    );
+    const trust = JSON.parse(readFileSync(trustFixture, "utf8"));
+    trust.attestations[0].sha256 = sha256Hex(readFileSync(evidencePath));
+    const trustPath = path.join(tempDir("docs-hub-trust-"), "scope-all.json");
+    writeFileSync(trustPath, JSON.stringify(trust));
+    const site = build(privateProfile(), input, trustPath);
+    const bound = rowFor(site.get("matrix")!, "feature/identity/IDN-F-001");
+    expect(bound).toContain('data-proof="verified"');
+    const unbound = rowFor(site.get("matrix")!, "feature/identity/IDN-F-002");
+    expect(unbound).not.toContain("proof-verified");
+    expect(unbound).toContain('data-proof="none"');
+
+    const wildcardPath = path.join(input, "identity.evidence.json");
+    writeFileSync(
+      wildcardPath,
+      `${JSON.stringify({ features: ["*"], summary: accepted }, null, 2)}\n`,
+    );
+    const wildcardTrust = JSON.parse(readFileSync(trustFixture, "utf8"));
+    wildcardTrust.attestations[0].sha256 = sha256Hex(readFileSync(wildcardPath));
+    const wildcardTrustPath = path.join(tempDir("docs-hub-trust-"), "wildcard-scope.json");
+    writeFileSync(wildcardTrustPath, JSON.stringify(wildcardTrust));
+    const wildcard = build(privateProfile(), input, wildcardTrustPath);
+    expect(rowFor(wildcard.get("matrix")!, "feature/identity/IDN-F-001")).toContain('data-proof="verified"');
+    const wildcardUnbound = rowFor(wildcard.get("matrix")!, "feature/identity/IDN-F-002");
+    expect(wildcardUnbound).not.toContain("proof-verified");
+    expect(wildcardUnbound).toContain('data-proof="none"');
   });
 
   test("runtime probe trust fails closed on file hash, edition and service mismatch", () => {
