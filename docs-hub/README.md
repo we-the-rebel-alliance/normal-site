@@ -163,10 +163,8 @@ It stays stable when a document omits `operationId`. Local JSON Pointer referenc
 
 ## Tests and fixtures
 
-<<<<<<< HEAD
 `scripts/docs-hub.test.ts` runs offline against compact representative fixtures under `scripts/fixtures/docs-hub/`. The fixtures cover identity without `operationId`, models Path Item aliases, artifacts with Studio-only browser data and feature matrix rows, messaging with relay and daemon specifications, and the customer projection for identity and models. The tests build the same four-service builder hub under two unrelated brand profiles, build the customer projection under two brands, and check that each public brand contains no other brand name and no external host. Adversarial tests cover missing or altered customer approval, edition mismatches, unknown fields, empty sections, evidence strings, symlink escapes, duplicate keys and isolation from other audience files.
-=======
-`scripts/docs-hub.test.ts` and `scripts/docs-hub/status-axes.test.ts` run offline against compact representative fixtures under `scripts/fixtures/docs-hub/`. The fixtures cover identity without `operationId`, models Path Item aliases, artifacts with Studio-only browser data and feature matrix rows, and messaging with relay and daemon specifications. They also include a grounded runtime probe, a five-face map, accepted, unverified and unsigned proof records, a conditional conformance check and private implementation evidence. The tests build the same four-service hub under two unrelated brand profiles and check that the public brand contains no other brand name and no external host.
->>>>>>> 9cae043 (Harden docs hub four-axis honesty and five-face map)
+
+`scripts/docs-hub/status-axes.test.ts` covers recorded probes, the five-face map, proof records, conditional conformance and private implementation evidence. `scripts/docs-hub/release-inputs.test.ts` checks the offline staging adapter.
 
 The optional `scripts/docs-hub/live.ts` script fetches the current builder documents from GitHub with `gh api` and checks the real operation counts and alias resolution. It is not part of the offline test suite.
